@@ -95,11 +95,14 @@ test('Classroom SQLite server API supports admin language/stroke creation, stude
     body: {
       username: 'aarav',
       displayName: 'Aarav',
+      email: 'aarav@example.com',
       pin: '1234',
       assignedLanguages: ['greek'],
     },
   });
   assert.equal(createStudent.status, 201);
+  assert.equal(createStudent.json.student.email, 'aarav@example.com');
+  assert.equal(createStudent.json.student.password, '1234');
 
   const studentLogin = await invokeHandler(handler, 'POST', '/api/auth/login', {
     body: { username: 'aarav', password: '1234' },
@@ -147,6 +150,8 @@ test('Classroom SQLite server API supports admin language/stroke creation, stude
     cookie: adminCookie,
   });
   assert.equal(studentsList.status, 200);
+  assert.equal(studentsList.json.students[0].email, 'aarav@example.com');
+  assert.equal(studentsList.json.students[0].password, '1234');
   assert.deepEqual(studentsList.json.students[0].progress.practicedChars, ['α']);
 
   // Built-in character override upsert (zero duplicate rows in characters table)

@@ -12,8 +12,10 @@ export const SCHEMA_SQL = `
     id TEXT PRIMARY KEY,
     username TEXT UNIQUE NOT NULL,
     display_name TEXT NOT NULL,
+    email TEXT NULL,
     role TEXT NOT NULL CHECK(role IN ('admin', 'student')),
     password_hash TEXT NOT NULL,
+    admin_encrypted_password TEXT NULL,
     assigned_languages TEXT NULL,
     created_at INTEGER NOT NULL,
     last_active_at INTEGER NOT NULL
@@ -73,13 +75,13 @@ export const USER_QUERIES = {
     ORDER BY u.display_name COLLATE NOCASE ASC
   `,
   INSERT_USER: `
-    INSERT INTO users (id, username, display_name, role, password_hash, assigned_languages, created_at, last_active_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO users (id, username, display_name, email, role, password_hash, admin_encrypted_password, assigned_languages, created_at, last_active_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `,
   UPDATE_LAST_ACTIVE: 'UPDATE users SET last_active_at = ? WHERE id = ?',
   UPDATE_STUDENT: `
     UPDATE users
-    SET display_name = ?, password_hash = ?, assigned_languages = ?
+    SET display_name = ?, email = ?, password_hash = ?, admin_encrypted_password = ?, assigned_languages = ?
     WHERE id = ?
   `,
   DELETE_STUDENT_BY_ID: "DELETE FROM users WHERE id = ? AND role = 'student'",

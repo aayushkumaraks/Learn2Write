@@ -1,7 +1,47 @@
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+  scryptSync,
+  timingSafeEqual,
+} from 'node:crypto';
 
 const SCRYPT_KEYLEN = 64;
 const SESSION_KEY_PEPPER = randomBytes(32).toString('hex');
+
+function getCredentialCipherKey() {
+  const secret =
+    process.env.CLASSROOM_CREDENTIAL_SECRET ||
+    process.env.CLASSROOM_ADMIN_PASSWORD ||
+    'learn2write-classroom-credential-key';
+  return createHash('sha256').update(secret).digest();
+}
+
+export function encryptAdminCredential(plainText) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', getCredentialCipherKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(String(plainText), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64')}:${tag.toString('base64')}:${encrypted.toString('base64')}`;
+}
+
+export function decryptAdminCredential(stored) {
+  if (typeof stored !== 'string' || !stored.includes(':')) return null;
+  const parts = stored.split(':');
+  if (parts.length !== 3) return null;
+  try {
+    const iv = Buffer.from(parts[0], 'base64');
+    const tag = Buffer.from(parts[1], 'base64');
+    const data = Buffer.from(parts[2], 'base64');
+    const decipher = createDecipheriv('aes-256-gcm', getCredentialCipherKey(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
 
 export function deriveClientStorageKey(sessionToken, userId) {
   return createHmac('sha256', SESSION_KEY_PEPPER)

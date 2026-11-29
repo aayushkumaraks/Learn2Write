@@ -5,7 +5,9 @@ import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   createSessionToken,
+  decryptAdminCredential,
   deriveClientStorageKey,
+  encryptAdminCredential,
   hashPassword,
   normalizeDisplayName,
   normalizeUsername,
@@ -180,12 +182,22 @@ function toPublicUser(row) {
     id: row.id,
     username: row.username,
     displayName: row.display_name,
+    email: row.email || null,
     role: row.role,
     assignedLanguages: row.assigned_languages
       ? safeJsonParse(row.assigned_languages, null)
       : null,
     createdAt: row.created_at,
     lastActiveAt: row.last_active_at,
+  };
+}
+
+function toAdminStudentDto(row) {
+  return {
+    ...toPublicUser(row),
+    password: row.admin_encrypted_password
+      ? decryptAdminCredential(row.admin_encrypted_password)
+      : null,
   };
 }
 
@@ -457,7 +469,7 @@ export function createClassroomHandler(db, options = {}) {
         const rows = db.prepare(USER_QUERIES.LIST_STUDENTS_WITH_PROGRESS).all();
 
         const students = rows.map((r) => ({
-          ...toPublicUser(r),
+          ...toAdminStudentDto(r),
           progress: r.progress_json ? safeJsonParse(r.progress_json, null) : null,
           progressUpdatedAt: r.progress_updated_at || 0,
         }));
@@ -472,6 +484,10 @@ export function createClassroomHandler(db, options = {}) {
         const body = await readJsonBody(req);
         const displayName = normalizeDisplayName(body.displayName || body.username);
         const username = normalizeUsername(body.username || displayName);
+        const email =
+          typeof body.email === 'string' && body.email.trim().length > 0
+            ? body.email.trim().toLowerCase()
+            : null;
         const pin = String(body.pin ?? body.password ?? '').trim();
         if (!username || !displayName || !pin) {
           sendJson(res, 400, { error: 'Username, display name, and PIN/password are required' });
@@ -494,15 +510,17 @@ export function createClassroomHandler(db, options = {}) {
           id,
           username,
           displayName,
+          email,
           'student',
           hashPassword(pin),
+          encryptAdminCredential(pin),
           assigned,
           now,
           now
         );
 
         const created = db.prepare(USER_QUERIES.FIND_BY_ID).get(id);
-        sendJson(res, 201, { student: { ...toPublicUser(created), progress: null } });
+        sendJson(res, 201, { student: { ...toAdminStudentDto(created), progress: null } });
         return;
       }
 
@@ -523,10 +541,18 @@ export function createClassroomHandler(db, options = {}) {
           body.displayName !== undefined
             ? normalizeDisplayName(body.displayName)
             : existing.display_name;
-        const passwordHash =
-          body.pin || body.password
-            ? hashPassword(String(body.pin ?? body.password).trim())
-            : existing.password_hash;
+        const email =
+          body.email !== undefined
+            ? typeof body.email === 'string' && body.email.trim().length > 0
+              ? body.email.trim().toLowerCase()
+              : null
+            : existing.email;
+        const newPin =
+          body.pin || body.password ? String(body.pin ?? body.password).trim() : null;
+        const passwordHash = newPin ? hashPassword(newPin) : existing.password_hash;
+        const encryptedPw = newPin
+          ? encryptAdminCredential(newPin)
+          : existing.admin_encrypted_password;
         const assignedLanguages =
           body.assignedLanguages === null
             ? null
@@ -536,7 +562,9 @@ export function createClassroomHandler(db, options = {}) {
 
         db.prepare(USER_QUERIES.UPDATE_STUDENT).run(
           displayName || existing.display_name,
+          email,
           passwordHash,
+          encryptedPw,
           assignedLanguages,
           studentId
         );
@@ -545,7 +573,7 @@ export function createClassroomHandler(db, options = {}) {
         const progRow = db.prepare(PROGRESS_QUERIES.FIND_JSON_BY_USER_ID).get(studentId);
         sendJson(res, 200, {
           student: {
-            ...toPublicUser(updated),
+            ...toAdminStudentDto(updated),
             progress: progRow ? safeJsonParse(progRow.progress_json, null) : null,
           },
         });

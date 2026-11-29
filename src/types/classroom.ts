@@ -7,6 +7,7 @@ export interface ClassroomUser {
   id: string;
   username: string;
   displayName: string;
+  email?: string | null;
   role: ClassroomRole;
   assignedLanguages: string[] | null;
   createdAt: number;
@@ -47,6 +48,7 @@ export interface ClassroomLanguage {
 }
 
 export interface ClassroomStudentRecord extends ClassroomUser {
+  password?: string | null;
   progress: PersistedProgressData | null;
   progressUpdatedAt?: number;
 }

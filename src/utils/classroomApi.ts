@@ -171,6 +171,7 @@ export async function adminListStudents(): Promise<ClassroomStudentRecord[]> {
 export async function adminCreateStudent(input: {
   username: string;
   displayName: string;
+  email?: string | null;
   pin: string;
   assignedLanguages?: string[] | null;
 }): Promise<ClassroomStudentRecord> {
@@ -185,6 +186,7 @@ export async function adminUpdateStudent(
   id: string,
   input: {
     displayName?: string;
+    email?: string | null;
     pin?: string;
     assignedLanguages?: string[] | null;
   }

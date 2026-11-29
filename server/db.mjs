@@ -18,9 +18,21 @@ export function openClassroomDb(dbPath) {
   db.exec(PRAGMA_SQL.ENABLE_WAL);
   db.exec(PRAGMA_SQL.ENABLE_FOREIGN_KEYS);
   db.exec(SCHEMA_SQL);
+  migrateUsersColumns(db);
 
   seedInitialData(db);
   return db;
+}
+
+function migrateUsersColumns(db) {
+  const cols = db.prepare('PRAGMA table_info(users)').all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('email')) {
+    db.exec('ALTER TABLE users ADD COLUMN email TEXT NULL;');
+  }
+  if (!names.has('admin_encrypted_password')) {
+    db.exec('ALTER TABLE users ADD COLUMN admin_encrypted_password TEXT NULL;');
+  }
 }
 
 function seedInitialData(db) {
@@ -36,8 +48,10 @@ function seedInitialData(db) {
       'admin',
       adminUser,
       adminDisplay,
+      null,
       'admin',
       hashPassword(adminPass),
+      null,
       null,
       now,
       now
