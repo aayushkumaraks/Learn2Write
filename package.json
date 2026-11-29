@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "server": "node server/index.mjs",
+    "start": "npm run build && node server/index.mjs",
+    "test": "node --test server/classroom.test.mjs && vitest run",
     "fetch:kana": "node scripts/fetch-kana-strokes.mjs",
     "fetch:kanji": "node scripts/fetch-kanji-strokes.mjs"
   },

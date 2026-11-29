@@ -1,8 +1,8 @@
-export type WritingLanguage = 'japanese' | 'thai' | 'hindi';
+export type WritingLanguage = 'japanese' | 'thai' | 'hindi' | (string & {});
 
 export type HindiScript = 'hindi-vowels' | 'hindi-consonants' | 'hindi-combinations';
 
-export type KanaScript = 'hiragana' | 'katakana' | 'kanji' | 'thai' | HindiScript;
+export type KanaScript = 'hiragana' | 'katakana' | 'kanji' | 'thai' | HindiScript | (string & {});
 
 export type PencilType = 'pencil' | 'brush' | 'ballpoint' | 'marker';
 

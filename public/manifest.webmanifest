@@ -1,13 +1,24 @@
 {
   "name": "Learn2Write",
   "short_name": "Learn2Write",
-  "description": "Offline single-page app for Japanese, Thai, and Hindi stroke-order writing practice.",
+  "description": "Offline single-page app for Japanese Hiragana, Katakana, and daily-use Kanji stroke-order writing practice.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f6f1e9",
   "theme_color": "#f6f1e9",
   "icons": [
+    {
+      "src": "./favicon.ico",
+      "sizes": "16x16 32x32 48x48",
+      "type": "image/x-icon"
+    },
+    {
+      "src": "./apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
     {
       "src": "./icon.svg",
       "sizes": "any",

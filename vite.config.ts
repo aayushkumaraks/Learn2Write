@@ -27,6 +27,9 @@ function offlineSpaServiceWorker(): Plugin {
       const precacheSet = new Set<string>([
         './',
         './index.html',
+        './favicon.ico',
+        './apple-touch-icon.png',
+        './banner.png',
         './icon.svg',
         './manifest.webmanifest',
       ]);
@@ -89,6 +92,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;
 
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
@@ -135,9 +139,18 @@ self.addEventListener('fetch', (event) => {
 export default defineConfig({
   base: './',
   plugins: [react(), offlineSpaServiceWorker()],
+  server: {
+    proxy: {
+      '/api': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
+    },
+  },
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     globals: true,
+    exclude: ['server/**', 'node_modules/**', 'dist/**'],
   },
 });
