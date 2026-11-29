@@ -4,7 +4,9 @@ import {
   BarChart3,
   BookOpen,
   Edit3,
+  KeyRound,
   Plus,
+  RefreshCw,
   RotateCcw,
   Trash2,
   Users,
@@ -16,6 +18,7 @@ import type {
 } from '../types/classroom';
 import type { StrokeNumberPos } from '../types/kana';
 import {
+  adminBulkDeleteStudents,
   adminCreateCharacter,
   adminCreateLanguage,
   adminCreateStudent,
@@ -69,8 +72,24 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
   const [newStudentPin, setNewStudentPin] = useState('');
   const [newStudentAssigned, setNewStudentAssigned] = useState<string[] | null>(null);
 
+  // Student password reset & bulk delete selection
+  const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(new Set());
+  const [resettingPwStudentId, setResettingPwStudentId] = useState<string | null>(null);
+  const [resetPwValue, setResetPwValue] = useState('');
+
   // Expanded progress student
   const [expandedStudentId, setExpandedStudentId] = useState<string | null>(null);
+
+  const generatePassword = (length = 8): string => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+    const bytes = new Uint8Array(length);
+    crypto.getRandomValues(bytes);
+    let out = '';
+    for (let i = 0; i < length; i++) {
+      out += alphabet[bytes[i] % alphabet.length];
+    }
+    return out;
+  };
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -313,21 +332,77 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
     }
   };
 
-  const handleResetStudentProgress = async (student: ClassroomStudentRecord) => {
+  const handleSaveStudentPassword = async (studentId: string) => {
+    const trimmed = resetPwValue.trim();
+    if (!trimmed) {
+      setError('Password / PIN cannot be empty.');
+      return;
+    }
     try {
-      const updated = await adminUpdateStudent(student.id, { resetProgress: true });
-      setStudents((prev) => prev.map((s) => (s.id === student.id ? updated : s)));
+      const updated = await adminUpdateStudent(studentId, { pin: trimmed });
+      setStudents((prev) => prev.map((s) => (s.id === studentId ? updated : s)));
+      setResettingPwStudentId(null);
+      setResetPwValue('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to reset progress');
+      setError(err instanceof Error ? err.message : 'Failed to update password');
     }
   };
 
-  const handleDeleteStudent = async (studentId: string) => {
+  const handleDeleteStudent = async (student: ClassroomStudentRecord) => {
+    if (
+      !window.confirm(
+        `Delete student "${student.displayName}" (@${student.username})? Their account and progress will be permanently removed.`
+      )
+    ) {
+      return;
+    }
     try {
-      await adminDeleteStudent(studentId);
-      setStudents((prev) => prev.filter((s) => s.id !== studentId));
+      await adminDeleteStudent(student.id);
+      setStudents((prev) => prev.filter((s) => s.id !== student.id));
+      setSelectedStudentIds((prev) => {
+        if (!prev.has(student.id)) return prev;
+        const next = new Set(prev);
+        next.delete(student.id);
+        return next;
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete student');
+    }
+  };
+
+  const handleBulkDeleteStudents = async () => {
+    const ids = Array.from(selectedStudentIds);
+    if (ids.length === 0) return;
+    if (
+      !window.confirm(
+        `Delete ${ids.length} selected student${ids.length === 1 ? '' : 's'}? Their accounts and progress will be permanently removed.`
+      )
+    ) {
+      return;
+    }
+    try {
+      await adminBulkDeleteStudents(ids);
+      setStudents((prev) => prev.filter((s) => !selectedStudentIds.has(s.id)));
+      setSelectedStudentIds(new Set());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete selected students');
+    }
+  };
+
+  const toggleSelectStudent = (studentId: string) => {
+    setSelectedStudentIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(studentId)) next.delete(studentId);
+      else next.add(studentId);
+      return next;
+    });
+  };
+
+  const toggleSelectAllStudents = () => {
+    if (selectedStudentIds.size === students.length) {
+      setSelectedStudentIds(new Set());
+    } else {
+      setSelectedStudentIds(new Set(students.map((s) => s.id)));
     }
   };
 
@@ -611,13 +686,23 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
                 value={newStudentUser}
                 onChange={(e) => setNewStudentUser(e.target.value)}
               />
-              <input
-                type="text"
-                placeholder="PIN / Password (e.g. 1234)"
-                value={newStudentPin}
-                onChange={(e) => setNewStudentPin(e.target.value)}
-                required
-              />
+              <div className="admin-pw-row">
+                <input
+                  type="text"
+                  placeholder="PIN / Password (e.g. 1234)"
+                  value={newStudentPin}
+                  onChange={(e) => setNewStudentPin(e.target.value)}
+                  required
+                />
+                <button
+                  type="button"
+                  className="admin-btn-secondary"
+                  title="Generate random password"
+                  onClick={() => setNewStudentPin(generatePassword())}
+                >
+                  <RefreshCw size={14} /> Generate
+                </button>
+              </div>
               <button type="submit" className="admin-btn-primary">
                 <Plus size={15} /> Create Student
               </button>
@@ -625,41 +710,102 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
           </section>
 
           <section className="admin-card">
-            <h3>Enrolled Students ({students.length})</h3>
+            <div className="admin-students-header">
+              <h3>Enrolled Students ({students.length})</h3>
+              {students.length > 0 && (
+                <div className="admin-row-actions">
+                  <label className="admin-checkbox-inline">
+                    <input
+                      type="checkbox"
+                      checked={
+                        students.length > 0 && selectedStudentIds.size === students.length
+                      }
+                      onChange={toggleSelectAllStudents}
+                    />
+                    Select All
+                  </label>
+                  {selectedStudentIds.size > 0 && (
+                    <button
+                      type="button"
+                      className="admin-btn-danger"
+                      onClick={() => void handleBulkDeleteStudents()}
+                    >
+                      <Trash2 size={14} /> Delete Selected ({selectedStudentIds.size})
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
             {students.length === 0 ? (
               <p className="admin-muted">No students added yet.</p>
             ) : (
               <ul className="admin-list">
                 {students.map((st) => {
                   const enabledLangs = languages.filter((l) => l.enabled);
+                  const isResettingPw = resettingPwStudentId === st.id;
                   return (
                     <li key={st.id} className="admin-student-item">
                       <div className="admin-student-top">
-                        <div>
-                          <strong>{st.displayName}</strong>
-                          <span className="admin-muted" style={{ marginLeft: 8 }}>
-                            @{st.username}
-                          </span>
+                        <div className="admin-row-actions">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${st.displayName}`}
+                            checked={selectedStudentIds.has(st.id)}
+                            onChange={() => toggleSelectStudent(st.id)}
+                          />
+                          <div>
+                            <strong>{st.displayName}</strong>
+                            <span className="admin-muted" style={{ marginLeft: 8 }}>
+                              @{st.username}
+                            </span>
+                          </div>
                         </div>
                         <div className="admin-row-actions">
                           <button
                             type="button"
                             className="admin-btn-secondary"
-                            title="Reset student progress"
-                            onClick={() => void handleResetStudentProgress(st)}
+                            title="Set or reset student password"
+                            onClick={() => {
+                              setResettingPwStudentId((cur) => (cur === st.id ? null : st.id));
+                              setResetPwValue('');
+                            }}
                           >
-                            <RotateCcw size={13} /> Reset
+                            <KeyRound size={13} /> Password
                           </button>
                           <button
                             type="button"
                             className="admin-btn-danger"
                             title="Delete student"
-                            onClick={() => void handleDeleteStudent(st.id)}
+                            onClick={() => void handleDeleteStudent(st)}
                           >
                             <Trash2 size={14} />
                           </button>
                         </div>
                       </div>
+                      {isResettingPw && (
+                        <div className="admin-pw-row" style={{ marginTop: 8 }}>
+                          <input
+                            type="text"
+                            placeholder="New PIN / Password"
+                            value={resetPwValue}
+                            onChange={(e) => setResetPwValue(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="admin-btn-secondary"
+                            onClick={() => setResetPwValue(generatePassword())}
+                          >
+                            <RefreshCw size={13} /> Generate
+                          </button>
+                          <button
+                            type="button"
+                            className="admin-btn-primary"
+                            onClick={() => void handleSaveStudentPassword(st.id)}
+                          >
+                            Save
+                          </button>
+                        </div>
+                      )}
                       <div className="admin-assign-row">
                         <span className="admin-muted">Assigned languages:</span>
                         {enabledLangs.map((lang) => {

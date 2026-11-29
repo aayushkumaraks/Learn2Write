@@ -5,6 +5,7 @@ import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   createSessionToken,
+  deriveClientStorageKey,
   hashPassword,
   normalizeDisplayName,
   normalizeUsername,
@@ -102,6 +103,76 @@ function safeJsonParse(raw, fallback) {
   } catch {
     return fallback;
   }
+}
+
+function toSafeInt(val, fallback = 0) {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.floor(val) : fallback;
+}
+
+function mergeCharacterEntriesMonotonic(existingChars, incomingChars) {
+  const result = {};
+  const keys = new Set([
+    ...Object.keys(existingChars || {}),
+    ...Object.keys(incomingChars || {}),
+  ]);
+  for (const ch of keys) {
+    if (!ch) continue;
+    const prev = existingChars?.[ch];
+    const next = incomingChars?.[ch];
+    const practicedCount = Math.max(
+      toSafeInt(prev?.practicedCount, 0),
+      toSafeInt(next?.practicedCount, 0)
+    );
+    const matchedCount = Math.min(
+      practicedCount,
+      Math.max(toSafeInt(prev?.matchedCount, 0), toSafeInt(next?.matchedCount, 0))
+    );
+    if (practicedCount === 0 && matchedCount === 0) continue;
+    result[ch] = {
+      practicedCount: Math.max(1, practicedCount),
+      matchedCount,
+      firstPracticedAt:
+        toSafeInt(prev?.firstPracticedAt, 0) || toSafeInt(next?.firstPracticedAt, 0),
+      lastPracticedAt: Math.max(
+        toSafeInt(prev?.lastPracticedAt, 0),
+        toSafeInt(next?.lastPracticedAt, 0)
+      ),
+    };
+  }
+  return result;
+}
+
+/**
+ * Ensures student progress saved to SQLite is monotonic (never decreases or wipes counts)
+ * and clamps matchedCount <= practicedCount.
+ */
+function mergeProgressMonotonic(existing, incoming) {
+  if (!existing || typeof existing !== 'object') {
+    const mergedChars = mergeCharacterEntriesMonotonic({}, incoming?.characters);
+    return {
+      ...incoming,
+      characters: mergedChars,
+      practicedChars: Array.from(
+        new Set([
+          ...(Array.isArray(incoming?.practicedChars) ? incoming.practicedChars : []),
+          ...Object.keys(mergedChars),
+        ])
+      ),
+    };
+  }
+  const mergedChars = mergeCharacterEntriesMonotonic(existing.characters, incoming?.characters);
+  const practicedSet = new Set([
+    ...(Array.isArray(existing.practicedChars) ? existing.practicedChars : []),
+    ...(Array.isArray(incoming?.practicedChars) ? incoming.practicedChars : []),
+    ...Object.keys(mergedChars),
+  ]);
+  return {
+    ...existing,
+    ...incoming,
+    updatedAt: Math.max(toSafeInt(existing.updatedAt, 0), toSafeInt(incoming?.updatedAt, 0)),
+    practicedChars: Array.from(practicedSet),
+    characters: mergedChars,
+  };
 }
 
 function toPublicUser(row) {
@@ -270,7 +341,11 @@ export function createClassroomHandler(db, options = {}) {
         sendJson(
           res,
           200,
-          { user: toPublicUser(userRow), token },
+          {
+            user: toPublicUser(userRow),
+            token,
+            storageKey: deriveClientStorageKey(token, userRow.id),
+          },
           {
             'Set-Cookie': `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
           }
@@ -299,7 +374,10 @@ export function createClassroomHandler(db, options = {}) {
       if (method === 'GET' && pathname === '/api/auth/me') {
         const session = requireAuth(req, res);
         if (!session) return;
-        sendJson(res, 200, { user: toPublicUser(session.user) });
+        sendJson(res, 200, {
+          user: toPublicUser(session.user),
+          storageKey: deriveClientStorageKey(session.token, session.user.id),
+        });
         return;
       }
 
@@ -360,8 +438,11 @@ export function createClassroomHandler(db, options = {}) {
           sendJson(res, 400, { error: 'Missing progress payload' });
           return;
         }
+        const existingRow = db.prepare(PROGRESS_QUERIES.FIND_BY_USER_ID).get(session.user.id);
+        const existingProg = existingRow ? safeJsonParse(existingRow.progress_json, null) : null;
+        const safeProgress = mergeProgressMonotonic(existingProg, body.progress);
         const now = Date.now();
-        const serialized = JSON.stringify(body.progress);
+        const serialized = JSON.stringify(safeProgress);
         db.prepare(PROGRESS_QUERIES.UPSERT_FOR_USER).run(session.user.id, serialized, now);
         sendJson(res, 200, { ok: true, updatedAt: now });
         return;
@@ -460,10 +541,6 @@ export function createClassroomHandler(db, options = {}) {
           studentId
         );
 
-        if (body.resetProgress === true) {
-          db.prepare(PROGRESS_QUERIES.DELETE_BY_USER_ID).run(studentId);
-        }
-
         const updated = db.prepare(USER_QUERIES.FIND_BY_ID).get(studentId);
         const progRow = db.prepare(PROGRESS_QUERIES.FIND_JSON_BY_USER_ID).get(studentId);
         sendJson(res, 200, {
@@ -472,6 +549,28 @@ export function createClassroomHandler(db, options = {}) {
             progress: progRow ? safeJsonParse(progRow.progress_json, null) : null,
           },
         });
+        return;
+      }
+
+      // POST /api/admin/students/bulk-delete
+      if (method === 'POST' && pathname === '/api/admin/students/bulk-delete') {
+        const session = requireAdmin(req, res);
+        if (!session) return;
+        const body = await readJsonBody(req);
+        const ids = Array.isArray(body.ids)
+          ? body.ids.map(String).filter(Boolean)
+          : [];
+        if (ids.length === 0) {
+          sendJson(res, 400, { error: 'Select at least one student to delete' });
+          return;
+        }
+        const delStmt = db.prepare(USER_QUERIES.DELETE_STUDENT_BY_ID);
+        let deletedCount = 0;
+        for (const id of ids) {
+          const info = delStmt.run(id);
+          deletedCount += info.changes;
+        }
+        sendJson(res, 200, { ok: true, deletedCount });
         return;
       }
 

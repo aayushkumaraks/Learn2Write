@@ -195,5 +195,66 @@ test('Classroom SQLite server API supports admin language/stroke creation, stude
   });
   assert.equal(disableLast.status, 400);
 
+  // Monotonic progress enforcement: student cannot lower/wipe counts or claim matched > practiced
+  assert.ok(studentLogin.json.storageKey);
+  const tamperProg = await invokeHandler(handler, 'PUT', '/api/progress', {
+    cookie: studentCookie,
+    body: {
+      progress: {
+        version: 2,
+        updatedAt: 2000,
+        practicedChars: [],
+        characters: {
+          α: { practicedCount: 0, matchedCount: 99, firstPracticedAt: 900, lastPracticedAt: 2000 },
+        },
+      },
+    },
+  });
+  assert.equal(tamperProg.status, 200);
+
+  const afterTamper = await invokeHandler(handler, 'GET', '/api/progress', {
+    cookie: studentCookie,
+  });
+  assert.equal(afterTamper.json.progress.characters['α'].practicedCount, 2);
+  assert.equal(afterTamper.json.progress.characters['α'].matchedCount, 2);
+
+  // Teachers cannot reset student progress via PATCH
+  const attemptReset = await invokeHandler(
+    handler,
+    'PATCH',
+    `/api/admin/students/${createStudent.json.student.id}`,
+    {
+      cookie: adminCookie,
+      body: { resetProgress: true },
+    }
+  );
+  assert.equal(attemptReset.status, 200);
+  assert.equal(attemptReset.json.student.progress.characters['α'].practicedCount, 2);
+
+  // Bulk delete students (admin only)
+  const s2 = await invokeHandler(handler, 'POST', '/api/admin/students', {
+    cookie: adminCookie,
+    body: { username: 'yuki', displayName: 'Yuki', pin: '5678' },
+  });
+  assert.equal(s2.status, 201);
+
+  const bulkForbidden = await invokeHandler(handler, 'POST', '/api/admin/students/bulk-delete', {
+    cookie: studentCookie,
+    body: { ids: [s2.json.student.id] },
+  });
+  assert.equal(bulkForbidden.status, 403);
+
+  const bulkDel = await invokeHandler(handler, 'POST', '/api/admin/students/bulk-delete', {
+    cookie: adminCookie,
+    body: { ids: [createStudent.json.student.id, s2.json.student.id] },
+  });
+  assert.equal(bulkDel.status, 200);
+  assert.equal(bulkDel.json.deletedCount, 2);
+
+  const afterBulk = await invokeHandler(handler, 'GET', '/api/admin/students', {
+    cookie: adminCookie,
+  });
+  assert.equal(afterBulk.json.students.length, 0);
+
   db.close();
 });

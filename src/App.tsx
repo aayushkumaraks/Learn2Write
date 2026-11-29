@@ -58,6 +58,11 @@ import {
   syncProgressToServer,
 } from './utils/classroomApi';
 import {
+  clearEncryptedClassroomCache,
+  loadEncryptedClassroomCache,
+  saveEncryptedClassroomCache,
+} from './utils/classroomCrypto';
+import {
   getBuiltinCharacters,
   mergeCharactersWithOverrides,
 } from './utils/languageCharacters';
@@ -138,10 +143,26 @@ export function App() {
   const currentUserIdRef = useRef(currentUserId);
   currentUserIdRef.current = currentUserId;
 
-  const currentUser = currentUserId ? (usersStore.users[currentUserId] ?? null) : null;
   const [classroomAvailable, setClassroomAvailable] = useState<boolean>(false);
   const [classroomUser, setClassroomUser] = useState<ClassroomUser | null>(null);
   const [classroomLanguages, setClassroomLanguages] = useState<ClassroomLanguage[]>([]);
+  const [classroomProgress, setClassroomProgress] = useState<PersistedProgressData | null>(null);
+  const classroomUserRef = useRef<ClassroomUser | null>(null);
+  classroomUserRef.current = classroomUser;
+
+  const localCurrentUser = currentUserId ? (usersStore.users[currentUserId] ?? null) : null;
+  const currentUser = useMemo(() => {
+    if (classroomUser && classroomProgress) {
+      return {
+        id: classroomUser.id,
+        name: classroomUser.displayName,
+        createdAt: classroomUser.createdAt,
+        lastActiveAt: classroomUser.lastActiveAt,
+        progress: classroomProgress,
+      };
+    }
+    return localCurrentUser;
+  }, [classroomUser, classroomProgress, localCurrentUser]);
 
   const progress = currentUser?.progress ?? FALLBACK_PROGRESS;
 
@@ -370,34 +391,32 @@ export function App() {
   const hydrateClassroomSession = useCallback(
     async (user: ClassroomUser, chosenDifficulty?: StrokeDifficulty) => {
       setClassroomUser(user);
-      const [langs, serverProg] = await Promise.all([
+      const [langs, serverProg, cachedProg] = await Promise.all([
         fetchClassroomLanguages().catch(() => []),
         fetchServerProgress().catch(() => null),
+        loadEncryptedClassroomCache<PersistedProgressData>(user.id),
       ]);
       setClassroomLanguages(langs);
 
-      const loginResult = loginWithUserName(usersStoreRef.current, user.displayName);
-      if (!loginResult) return;
-
-      let nextStore = loginResult.store;
+      let mergedProg = createDefaultProgressData(Date.now());
+      if (cachedProg) {
+        mergedProg = mergeProgressData(mergedProg, cachedProg);
+      }
       if (serverProg) {
-        nextStore = updateUserProgressInStore(nextStore, loginResult.user.id, (localProg) =>
-          mergeProgressData(localProg, serverProg)
-        );
+        mergedProg = mergeProgressData(mergedProg, serverProg);
       }
       if (chosenDifficulty) {
-        nextStore = updateUserProgressInStore(nextStore, loginResult.user.id, (prev) => ({
-          ...prev,
-          updatedAt: nextTimestamp(prev.updatedAt),
+        mergedProg = {
+          ...mergedProg,
+          updatedAt: nextTimestamp(mergedProg.updatedAt),
           preferences: {
-            ...prev.preferences,
+            ...mergedProg.preferences,
             difficulty: chosenDifficulty,
           },
-        }));
+        };
       }
-      saveUsersStore(nextStore);
-      setUsersStore(nextStore);
-      setCurrentUserId(loginResult.user.id);
+      setClassroomProgress(mergedProg);
+      await saveEncryptedClassroomCache(user.id, mergedProg);
     },
     []
   );
@@ -440,17 +459,22 @@ export function App() {
     };
   }, [classroomUser]);
 
-  // Sync progress to classroom server whenever it updates
+  // Sync progress to encrypted local cache + classroom server whenever it updates
   useEffect(() => {
-    if (!classroomUser || !currentUser) return;
+    if (!classroomUser || !classroomProgress) return;
+    void saveEncryptedClassroomCache(classroomUser.id, classroomProgress);
     const timer = window.setTimeout(() => {
-      void syncProgressToServer(classroomUser.id, currentUser.progress);
+      void syncProgressToServer(classroomUser.id, classroomProgress);
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [classroomUser, currentUser]);
+  }, [classroomUser, classroomProgress]);
 
   const updateCurrentUserProgress = useCallback(
     (updater: (prev: PersistedProgressData) => PersistedProgressData) => {
+      if (classroomUserRef.current) {
+        setClassroomProgress((prev) => updater(prev ?? createDefaultProgressData(Date.now())));
+        return;
+      }
       const uid = currentUserIdRef.current;
       if (!uid) return;
       setUsersStore((prev) => updateUserProgressInStore(prev, uid, updater));
@@ -556,8 +580,10 @@ export function App() {
 
   const handleLogout = useCallback(() => {
     if (classroomUser) {
+      clearEncryptedClassroomCache(classroomUser.id);
       void classroomLogout();
       setClassroomUser(null);
+      setClassroomProgress(null);
       setClassroomLanguages([]);
     }
     removeTabSession(tabIdRef.current);
@@ -576,6 +602,7 @@ export function App() {
   }, []);
 
   const handleResetCurrentProfile = useCallback(() => {
+    if (classroomUserRef.current) return;
     const uid = currentUserIdRef.current;
     if (!uid) return;
     shownSuccessModalCharsRef.current.clear();
@@ -586,6 +613,7 @@ export function App() {
   }, [resetCanvasForCharacter]);
 
   const handleDeleteCurrentProfile = useCallback(() => {
+    if (classroomUserRef.current) return;
     const uid = currentUserIdRef.current;
     if (!uid) return;
     removeTabSession(tabIdRef.current);

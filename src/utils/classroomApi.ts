@@ -6,6 +6,12 @@ import type {
   ClassroomUser,
 } from '../types/classroom';
 import type { StrokeNumberPos } from '../types/kana';
+import {
+  clearClassroomCryptoKey,
+  decryptClassroomData,
+  encryptClassroomData,
+  setClassroomCryptoKey,
+} from './classroomCrypto';
 import type { PersistedProgressData } from './progressStorage';
 
 const PENDING_SYNC_KEY = 'learn2write.classroom.pendingSync.v1';
@@ -57,13 +63,19 @@ export async function classroomLogin(
   username: string,
   password: string
 ): Promise<{ user: ClassroomUser; token: string }> {
-  return apiRequest('/api/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ username, password }),
-  });
+  const data = await apiRequest<{ user: ClassroomUser; token: string; storageKey?: string }>(
+    '/api/auth/login',
+    {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }
+  );
+  await setClassroomCryptoKey(data.storageKey);
+  return { user: data.user, token: data.token };
 }
 
 export async function classroomLogout(): Promise<void> {
+  clearClassroomCryptoKey();
   try {
     await apiRequest('/api/auth/logout', { method: 'POST' });
   } catch {
@@ -73,7 +85,8 @@ export async function classroomLogout(): Promise<void> {
 
 export async function getClassroomMe(): Promise<ClassroomUser | null> {
   try {
-    const data = await apiRequest<{ user: ClassroomUser }>('/api/auth/me');
+    const data = await apiRequest<{ user: ClassroomUser; storageKey?: string }>('/api/auth/me');
+    await setClassroomCryptoKey(data.storageKey);
     return data.user;
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
@@ -93,10 +106,15 @@ export async function fetchServerProgress(): Promise<PersistedProgressData | nul
   return data.progress;
 }
 
-export function queueProgressSync(userId: string, progress: PersistedProgressData): void {
+export async function queueProgressSync(
+  userId: string,
+  progress: PersistedProgressData
+): Promise<void> {
   if (typeof localStorage === 'undefined') return;
+  const encrypted = await encryptClassroomData({ userId, progress });
+  if (!encrypted) return;
   try {
-    localStorage.setItem(PENDING_SYNC_KEY, JSON.stringify({ userId, progress }));
+    localStorage.setItem(PENDING_SYNC_KEY, encrypted);
   } catch {
     // Ignore storage quota errors
   }
@@ -123,7 +141,7 @@ export async function syncProgressToServer(
     clearPendingProgressSync();
     return true;
   } catch {
-    queueProgressSync(userId, progress);
+    await queueProgressSync(userId, progress);
     return false;
   }
 }
@@ -133,7 +151,9 @@ export async function flushPendingProgressSync(currentUserId: string): Promise<b
   try {
     const raw = localStorage.getItem(PENDING_SYNC_KEY);
     if (!raw) return false;
-    const parsed = JSON.parse(raw) as { userId?: string; progress?: PersistedProgressData };
+    const parsed = await decryptClassroomData<{ userId?: string; progress?: PersistedProgressData }>(
+      raw
+    );
     if (!parsed || parsed.userId !== currentUserId || !parsed.progress) return false;
     return await syncProgressToServer(currentUserId, parsed.progress);
   } catch {
@@ -167,7 +187,6 @@ export async function adminUpdateStudent(
     displayName?: string;
     pin?: string;
     assignedLanguages?: string[] | null;
-    resetProgress?: boolean;
   }
 ): Promise<ClassroomStudentRecord> {
   const data = await apiRequest<{ student: ClassroomStudentRecord }>(
@@ -182,6 +201,14 @@ export async function adminUpdateStudent(
 
 export async function adminDeleteStudent(id: string): Promise<void> {
   await apiRequest(`/api/admin/students/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function adminBulkDeleteStudents(ids: string[]): Promise<number> {
+  const data = await apiRequest<{ deletedCount: number }>('/api/admin/students/bulk-delete', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  });
+  return data.deletedCount;
 }
 
 export async function adminListLanguages(): Promise<ClassroomLanguage[]> {

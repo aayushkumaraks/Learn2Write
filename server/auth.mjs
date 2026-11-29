@@ -1,6 +1,13 @@
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
 const SCRYPT_KEYLEN = 64;
+const SESSION_KEY_PEPPER = randomBytes(32).toString('hex');
+
+export function deriveClientStorageKey(sessionToken, userId) {
+  return createHmac('sha256', SESSION_KEY_PEPPER)
+    .update(`${sessionToken}:${userId}`)
+    .digest('base64');
+}
 
 export function hashPassword(password) {
   const salt = randomBytes(16).toString('hex');
