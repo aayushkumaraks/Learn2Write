@@ -19,12 +19,12 @@ A stroke-order writing practice web app (React + TypeScript + Vite PWA) for lear
 - **Gamified Stage Progression & Feedback:** Characters ahead stay locked until earlier ones are completed, with a pop-up prompt when clicking a locked character. Mismatches show a **Retry** pop-up until your first match on a character; succeeding plays a continuous confetti celebration and offers a one-time **Keep Practicing** / **Move Forward** modal before entering practice mode.
 - **Offline User-Name Profiles & Browser User List (Standalone Mode):** Log in or switch between local browser users using only a **User name** (no password). Progress is persisted locally in both `localStorage` and `IndexedDB` (with `navigator.storage.persist()` and cross-tab sync).
 - **Classroom Mode (Optional Node.js + SQLite Backend):**
-  - **Admin / Teacher Dashboard:** Toggle built-in languages, create custom languages with script/category tabs (e.g. *Vowels*, *Consonants*), and manually author character strokes using the interactive **Stroke Editor** (converts drawn strokes to `109×109` SVG paths with editable stroke numbers and live guide preview).
+  - **Admin / Teacher Dashboard:** Toggle built-in languages on/off (with at least one language always enabled), create custom languages with script/category tabs (prefilled with *Vowels, Consonants*), and manually author or override character strokes for both **custom and built-in languages** using the interactive **Stroke Editor** (converts drawn strokes to `109×109` SVG paths with editable stroke numbers, live guide preview, and reset-to-default for built-in overrides).
   - **Student Management & Progress:** Create student accounts (username + PIN/password), assign enabled/custom languages per student, reset progress, and inspect per-student and per-character accuracy.
   - **Offline-Resilient Sync:** Students' practice saves locally immediately and syncs to SQLite, queuing updates in `localStorage` if offline and flushing automatically when reconnected.
 - **Collapsible Writing Tools Dock & Quick Canvas Actions:** A 2×2 **Brush & Ink** side dock (**2B Pencil**, **Calligraphy Brush**, **Ballpoint Pen**, **Felt Marker**, tip sizes, and ink colors) that starts collapsed on small viewports, alongside top-left floating icon-only **Undo** and **Clear** buttons on the canvas.
 - **Stroke-Order Guide Animation & Practice Grids:** Animated stroke-by-stroke playback with moving directional indicator, numbered stroke order, speed toggle (`Normal` / `Slow`), replay (`Space`), per-stroke step buttons, and switchable crosshair (`十字リーダー`), 4×4 quad, or blank grids.
-- **Automatic Touch Screen Detection:** Detects touch capability (`ontouchstart`, `navigator.maxTouchPoints`, `(pointer: coarse)`) and binds native `touch*` listeners on touch devices or `mouse*` listeners on desktop, with a manual toggle for hybrid devices.
+- **Automatic Touch Screen & Mobile Support:** Detects touch capability (`ontouchstart`, `navigator.maxTouchPoints`, `(pointer: coarse)`) and binds native `touch*` listeners on touch devices or `mouse*` listeners on desktop (with a manual toggle for hybrid devices), and adapts cleanly down to `375px` mobile viewports.
 
 ---
 
@@ -76,6 +76,12 @@ Use this mode to host Learn2Write on a server (local PC, school server, Raspberr
 
 ### 1. Environment Variables
 
+Copy `.env.example` to `.env` and customize as needed (`server/index.mjs` loads `.env` automatically on startup):
+
+```bash
+cp .env.example .env
+```
+
 All environment variables are optional; defaults are shown below:
 
 | Variable | Default | Description |
@@ -121,8 +127,9 @@ Open the Vite URL (`http://localhost:5173`).
 
 1. **Teacher / Admin Login:** Sign in with your admin username and password (`admin` / `admin123` by default).
 2. **Open Admin Dashboard:** Click **Admin** in the top navigation bar.
-3. **Add Languages & Draw Strokes:**
-   - Toggle built-in languages (**Japanese**, **Thai**, **Hindi**) on or off.
+3. **Manage Languages & Draw Strokes:**
+   - Toggle built-in languages (**Japanese**, **Thai**, **Hindi**) on or off (at least one language always remains enabled).
+   - Click any built-in or custom language to browse its characters and edit or reset strokes. Only edited built-in characters are stored as overrides in SQLite.
    - Create a custom language (e.g. *Greek*, *Malayalam*) with optional comma-separated script tabs (e.g. `Vowels, Consonants`).
    - Select the language and click **Add Character & Strokes** to draw each stroke in order on the canvas, adjust stroke order or stroke number positions, preview the guide animation, and save.
 4. **Add Students & Assign Languages:**
