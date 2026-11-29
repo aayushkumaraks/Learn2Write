@@ -768,9 +768,18 @@ describe('Offline SPA and durable browser progress storage', () => {
       /<link[^>]+rel=["'](?:stylesheet|preconnect|dns-prefetch|preload)["'][^>]+https?:\/\//i
     );
     expect(indexHtml).toContain('manifest.webmanifest');
+    expect(indexHtml).toContain('favicon.ico');
+    expect(indexHtml).toContain('apple-touch-icon.png');
     expect(indexHtml).toContain('icon.svg');
     expect(indexHtml).toContain('rel="canonical" href="https://aayushkumaraks.github.io/Learn2Write/"');
     expect(indexHtml).toContain('property="og:title"');
+    expect(indexHtml).toContain(
+      'property="og:image" content="https://aayushkumaraks.github.io/Learn2Write/banner.png"'
+    );
+    expect(indexHtml).toContain('name="twitter:card" content="summary_large_image"');
+    expect(indexHtml).toContain(
+      'name="twitter:image" content="https://aayushkumaraks.github.io/Learn2Write/banner.png"'
+    );
     expect(indexHtml).toContain('application/ld+json');
   });
 

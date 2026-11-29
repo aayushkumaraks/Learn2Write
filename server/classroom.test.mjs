@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict';
+import { IncomingMessage } from 'node:http';
+import { Socket } from 'node:net';
+import test from 'node:test';
+import { openClassroomDb } from './db.mjs';
+import { createClassroomHandler } from './index.mjs';
+
+async function invokeHandler(handler, method, url, options = {}) {
+  const socket = new Socket();
+  const req = new IncomingMessage(socket);
+  req.method = method;
+  req.url = url;
+  req.headers = {};
+  if (options.cookie) {
+    req.headers.cookie = options.cookie;
+  }
+
+  const chunks = [];
+  let statusCode = 200;
+  const headers = {};
+
+  const res = {
+    writeHead(status, hdrs) {
+      statusCode = status;
+      if (hdrs) {
+        for (const [k, v] of Object.entries(hdrs)) {
+          headers[k.toLowerCase()] = v;
+        }
+      }
+      return this;
+    },
+    end(chunk) {
+      if (chunk) {
+        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+      }
+    },
+  };
+
+  const done = handler(req, res);
+  if (options.body !== undefined) {
+    req.push(JSON.stringify(options.body));
+  }
+  req.push(null);
+  await done;
+
+  const text = Buffer.concat(chunks).toString('utf8');
+  return {
+    status: statusCode,
+    headers,
+    json: text ? JSON.parse(text) : null,
+  };
+}
+
+test('Classroom SQLite server API supports admin language/stroke creation, student login, and progress sync', async () => {
+  const db = openClassroomDb(':memory:');
+  const handler = createClassroomHandler(db);
+
+  const health = await invokeHandler(handler, 'GET', '/api/health');
+  assert.equal(health.status, 200);
+  assert.deepEqual(health.json, { ok: true, mode: 'classroom' });
+
+  const adminLogin = await invokeHandler(handler, 'POST', '/api/auth/login', {
+    body: { username: 'admin', password: process.env.CLASSROOM_ADMIN_PASSWORD || 'admin123' },
+  });
+  assert.equal(adminLogin.status, 200);
+  assert.equal(adminLogin.json.user.role, 'admin');
+  const adminCookie = `l2w_session=${adminLogin.json.token}`;
+
+  const createLang = await invokeHandler(handler, 'POST', '/api/admin/languages', {
+    cookie: adminCookie,
+    body: {
+      name: 'Greek',
+      scripts: [{ id: 'alphabet', label: 'Alphabet' }],
+      enabled: true,
+    },
+  });
+  assert.equal(createLang.status, 201);
+  assert.equal(createLang.json.language.id, 'greek');
+
+  const createChar = await invokeHandler(handler, 'POST', '/api/admin/languages/greek/characters', {
+    cookie: adminCookie,
+    body: {
+      scriptId: 'alphabet',
+      char: 'α',
+      romaji: 'alpha',
+      strokes: ['M75,30 Q30,25 25,55 Q25,80 55,75 L80,30'],
+      numberPositions: [{ x: 72, y: 24, num: 1 }],
+    },
+  });
+  assert.equal(createChar.status, 201);
+  assert.equal(createChar.json.character.char, 'α');
+
+  const createStudent = await invokeHandler(handler, 'POST', '/api/admin/students', {
+    cookie: adminCookie,
+    body: {
+      username: 'aarav',
+      displayName: 'Aarav',
+      pin: '1234',
+      assignedLanguages: ['greek'],
+    },
+  });
+  assert.equal(createStudent.status, 201);
+
+  const studentLogin = await invokeHandler(handler, 'POST', '/api/auth/login', {
+    body: { username: 'aarav', password: '1234' },
+  });
+  assert.equal(studentLogin.status, 200);
+  assert.equal(studentLogin.json.user.role, 'student');
+  const studentCookie = `l2w_session=${studentLogin.json.token}`;
+
+  const forbidden = await invokeHandler(handler, 'GET', '/api/admin/students', {
+    cookie: studentCookie,
+  });
+  assert.equal(forbidden.status, 403);
+
+  const studentLangs = await invokeHandler(handler, 'GET', '/api/classroom/languages', {
+    cookie: studentCookie,
+  });
+  assert.equal(studentLangs.status, 200);
+  assert.equal(studentLangs.json.languages.length, 1);
+  assert.equal(studentLangs.json.languages[0].id, 'greek');
+  assert.equal(studentLangs.json.languages[0].characters[0].char, 'α');
+
+  const saveProg = await invokeHandler(handler, 'PUT', '/api/progress', {
+    cookie: studentCookie,
+    body: {
+      progress: {
+        version: 2,
+        updatedAt: 1000,
+        practicedChars: ['α'],
+        characters: {
+          α: { practicedCount: 2, matchedCount: 1, firstPracticedAt: 900, lastPracticedAt: 1000 },
+        },
+        resume: {
+          language: 'greek',
+          script: 'alphabet',
+          hindiScript: 'hindi-vowels',
+          selectedChar: 'α',
+        },
+        preferences: {},
+      },
+    },
+  });
+  assert.equal(saveProg.status, 200);
+
+  const studentsList = await invokeHandler(handler, 'GET', '/api/admin/students', {
+    cookie: adminCookie,
+  });
+  assert.equal(studentsList.status, 200);
+  assert.deepEqual(studentsList.json.students[0].progress.practicedChars, ['α']);
+
+  // Built-in character override upsert (zero duplicate rows in characters table)
+  const override1 = await invokeHandler(handler, 'POST', '/api/admin/languages/japanese/characters', {
+    cookie: adminCookie,
+    body: {
+      scriptId: 'hiragana',
+      char: 'あ',
+      romaji: 'a-custom',
+      strokes: ['M10,20 L90,20'],
+      numberPositions: [{ x: 10, y: 15, num: 1 }],
+    },
+  });
+  assert.equal(override1.status, 201);
+
+  const override2 = await invokeHandler(handler, 'POST', '/api/admin/languages/japanese/characters', {
+    cookie: adminCookie,
+    body: {
+      scriptId: 'hiragana',
+      char: 'あ',
+      romaji: 'a-updated',
+      strokes: ['M10,30 L90,30'],
+      numberPositions: [{ x: 10, y: 25, num: 1 }],
+    },
+  });
+  assert.equal(override2.status, 200);
+  assert.equal(override2.json.character.id, override1.json.character.id);
+
+  const jpChars = await invokeHandler(handler, 'GET', '/api/admin/languages/japanese/characters', {
+    cookie: adminCookie,
+  });
+  assert.equal(jpChars.status, 200);
+  assert.equal(jpChars.json.characters.length, 1);
+  assert.equal(jpChars.json.characters[0].romaji, 'a-updated');
+
+  // Cannot disable the last remaining enabled language
+  const disableGreek = await invokeHandler(handler, 'PATCH', '/api/admin/languages/greek', {
+    cookie: adminCookie,
+    body: { enabled: false },
+  });
+  assert.equal(disableGreek.status, 200);
+
+  const disableLast = await invokeHandler(handler, 'PATCH', '/api/admin/languages/japanese', {
+    cookie: adminCookie,
+    body: { enabled: false },
+  });
+  assert.equal(disableLast.status, 400);
+
+  db.close();
+});

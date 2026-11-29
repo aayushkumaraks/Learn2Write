@@ -12,6 +12,8 @@ interface UserLoginScreenProps {
   difficulty: StrokeDifficulty;
   onDifficultyChange: (difficulty: StrokeDifficulty) => void;
   onLogin: (userName: string) => void;
+  classroomAvailable?: boolean;
+  onClassroomLogin?: (username: string, password: string) => Promise<void>;
 }
 
 export function UserLoginScreen({
@@ -21,15 +23,38 @@ export function UserLoginScreen({
   difficulty,
   onDifficultyChange,
   onLogin,
+  classroomAvailable = false,
+  onClassroomLogin,
 }: UserLoginScreenProps) {
   const [userName, setUserName] = useState('');
+  const [password, setPassword] = useState('');
+  const [useLocalMode, setUseLocalMode] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = (e: FormEvent) => {
+  const isClassroomMode = classroomAvailable && !useLocalMode && Boolean(onClassroomLogin);
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const cleaned = normalizeDisplayName(userName);
     if (!cleaned) {
       setError('Please enter a user name to continue.');
+      return;
+    }
+    if (isClassroomMode && onClassroomLogin) {
+      if (!password.trim()) {
+        setError('Please enter your PIN or password.');
+        return;
+      }
+      setError(null);
+      setSubmitting(true);
+      try {
+        await onClassroomLogin(cleaned, password);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Login failed');
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
     setError(null);
@@ -57,14 +82,14 @@ export function UserLoginScreen({
         <form className="login-form" onSubmit={handleSubmit} noValidate>
           <div className="login-field">
             <label htmlFor="username-input" className="login-label">
-              User name
+              {isClassroomMode ? 'Classroom Username' : 'User name'}
             </label>
             <input
               id="username-input"
               name="username"
               type="text"
               className="login-input"
-              placeholder="e.g. Yuki, Aarav, Somchai"
+              placeholder={isClassroomMode ? 'e.g. admin or student username' : 'e.g. Yuki, Aarav, Somchai'}
               value={userName}
               onChange={(e) => {
                 setUserName(e.target.value);
@@ -74,12 +99,35 @@ export function UserLoginScreen({
               autoFocus
               maxLength={48}
             />
-            {error && (
-              <p className="login-error" role="alert">
-                {error}
-              </p>
-            )}
           </div>
+
+          {isClassroomMode && (
+            <div className="login-field">
+              <label htmlFor="password-input" className="login-label">
+                PIN / Password
+              </label>
+              <input
+                id="password-input"
+                name="password"
+                type="password"
+                className="login-input"
+                placeholder="Enter your PIN or password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (error) setError(null);
+                }}
+                autoComplete="current-password"
+                maxLength={64}
+              />
+            </div>
+          )}
+
+          {error && (
+            <p className="login-error" role="alert">
+              {error}
+            </p>
+          )}
 
           <div className="login-field">
             <span className="login-label">Difficulty</span>
@@ -107,10 +155,24 @@ export function UserLoginScreen({
             </div>
           </div>
 
-          <button type="submit" className="login-submit-btn">
+          <button type="submit" className="login-submit-btn" disabled={submitting}>
             <LogIn size={16} />
-            <span>Login</span>
+            <span>{submitting ? 'Signing in...' : isClassroomMode ? 'Sign In to Classroom' : 'Login'}</span>
           </button>
+
+          {classroomAvailable && (
+            <button
+              type="button"
+              className="admin-btn-secondary"
+              style={{ width: '100%', justifyContent: 'center' }}
+              onClick={() => {
+                setUseLocalMode((v) => !v);
+                setError(null);
+              }}
+            >
+              {useLocalMode ? 'Switch to Classroom Server Login' : 'Use Offline Local Mode instead'}
+            </button>
+          )}
         </form>
 
         {localUsers.length > 0 && (

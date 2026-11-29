@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import type { ClassroomScriptDef } from '../types/classroom';
 import type { KanaCharacter } from '../types/kana';
 
 interface ScriptGridPanelProps {
@@ -6,9 +7,12 @@ interface ScriptGridPanelProps {
   sampleRange: string;
   ariaLabel: string;
   items: KanaCharacter[];
-  selected: KanaCharacter;
+  selected: KanaCharacter | null;
   onSelect: (item: KanaCharacter) => void;
   practicedChars: Set<string>;
+  scripts?: ClassroomScriptDef[];
+  activeScriptId?: string;
+  onScriptChange?: (scriptId: string) => void;
 }
 
 export function ScriptGridPanel({
@@ -19,6 +23,9 @@ export function ScriptGridPanel({
   selected,
   onSelect,
   practicedChars,
+  scripts,
+  activeScriptId,
+  onScriptChange,
 }: ScriptGridPanelProps) {
   const totalCount = items.length;
   const practicedCount = useMemo(
@@ -34,6 +41,23 @@ export function ScriptGridPanel({
           <span className="script-sample">{sampleRange}</span>
         </div>
 
+        {scripts && scripts.length > 1 && onScriptChange && (
+          <div className="script-tabs" role="tablist" aria-label={`${title} scripts`}>
+            {scripts.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                role="tab"
+                aria-selected={s.id === activeScriptId}
+                className={`script-tab ${s.id === activeScriptId ? 'is-active' : ''}`}
+                onClick={() => onScriptChange(s.id)}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="progress-meta" title={`Characters practiced in ${title}`}>
           <span>
             {practicedCount} / {totalCount} practiced
@@ -41,31 +65,37 @@ export function ScriptGridPanel({
           <div className="progress-track">
             <div
               className="progress-fill"
-              style={{ width: `${(practicedCount / totalCount) * 100}%` }}
+              style={{ width: `${totalCount > 0 ? (practicedCount / totalCount) * 100 : 0}%` }}
             />
           </div>
         </div>
       </div>
 
       <div className="thai-grid-scroll">
-        {items.map((item) => {
-          const isSelected = item.char === selected.char;
-          const isPracticed = practicedChars.has(item.char);
-          return (
-            <button
-              key={item.char}
-              type="button"
-              className={`kana-cell ${isSelected ? 'is-selected' : ''} ${isPracticed ? 'is-practiced' : ''}`}
-              onClick={() => onSelect(item)}
-              aria-pressed={isSelected}
-              aria-label={`${item.char} (${item.romaji})`}
-            >
-              <span className="kana-glyph">{item.char}</span>
-              <span className="kana-romaji">{item.romaji}</span>
-              {isPracticed && <span className="practiced-dot" aria-hidden="true" />}
-            </button>
-          );
-        })}
+        {items.length === 0 ? (
+          <p style={{ padding: '16px', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+            No characters added to this script yet.
+          </p>
+        ) : (
+          items.map((item) => {
+            const isSelected = selected ? item.char === selected.char : false;
+            const isPracticed = practicedChars.has(item.char);
+            return (
+              <button
+                key={item.char}
+                type="button"
+                className={`kana-cell ${isSelected ? 'is-selected' : ''} ${isPracticed ? 'is-practiced' : ''}`}
+                onClick={() => onSelect(item)}
+                aria-pressed={isSelected}
+                aria-label={`${item.char} (${item.romaji})`}
+              >
+                <span className="kana-glyph">{item.char}</span>
+                <span className="kana-romaji">{item.romaji}</span>
+                {isPracticed && <span className="practiced-dot" aria-hidden="true" />}
+              </button>
+            );
+          })
+        )}
       </div>
     </aside>
   );

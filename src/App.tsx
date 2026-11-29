@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -10,9 +10,14 @@ import {
   PenTool,
   Play,
   RotateCcw,
+  Shield,
   User,
 } from 'lucide-react';
 import { HindiChart } from './components/HindiChart';
+
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
 import { getUnlockedMaxIndex, KanaChart } from './components/KanaChart';
 import { LocalUsersBar } from './components/LocalUsersBar';
 import { ProfilePage } from './components/ProfilePage';
@@ -30,6 +35,7 @@ import {
 import { getKanaList, HIRAGANA_LIST, KANJI_LIST, KATAKANA_LIST } from './data/kana';
 import { THAI_CONSONANTS_LIST } from './data/thai';
 import { useTouchDetection } from './hooks/useTouchDetection';
+import type { ClassroomLanguage, ClassroomUser } from './types/classroom';
 import type {
   DrawnStroke,
   GridStyle,
@@ -42,8 +48,23 @@ import type {
   WritingLanguage,
 } from './types/kana';
 import {
+  checkClassroomServerAvailable,
+  classroomLogin,
+  classroomLogout,
+  fetchClassroomLanguages,
+  fetchServerProgress,
+  flushPendingProgressSync,
+  getClassroomMe,
+  syncProgressToServer,
+} from './utils/classroomApi';
+import {
+  getBuiltinCharacters,
+  mergeCharactersWithOverrides,
+} from './utils/languageCharacters';
+import {
   createDefaultProgressData,
   getDifficultyBucket,
+  mergeProgressData,
   recordCharacterPractice,
   type PersistedProgressData,
   type PracticePreferences,
@@ -118,17 +139,28 @@ export function App() {
   currentUserIdRef.current = currentUserId;
 
   const currentUser = currentUserId ? (usersStore.users[currentUserId] ?? null) : null;
+  const [classroomAvailable, setClassroomAvailable] = useState<boolean>(false);
+  const [classroomUser, setClassroomUser] = useState<ClassroomUser | null>(null);
+  const [classroomLanguages, setClassroomLanguages] = useState<ClassroomLanguage[]>([]);
+
   const progress = currentUser?.progress ?? FALLBACK_PROGRESS;
 
+  const enabledLanguagesSet = useMemo<ReadonlySet<string>>(() => {
+    if (classroomUser && classroomLanguages.length > 0) {
+      return new Set(classroomLanguages.map((l) => l.id));
+    }
+    return ENABLED_LANGUAGES;
+  }, [classroomUser, classroomLanguages]);
+
   const { script, hindiScript, selectedChar } = progress.resume;
-  const language: WritingLanguage = ENABLED_LANGUAGES.has(progress.resume.language)
+  const language: WritingLanguage = enabledLanguagesSet.has(progress.resume.language)
     ? progress.resume.language
-    : 'japanese';
+    : (Array.from(enabledLanguagesSet)[0] as WritingLanguage) ?? 'japanese';
   const { pencil, strokeSize, inkColor, gridStyle, showTrace, showNumbers, guideSpeed, difficulty } =
     progress.preferences;
 
   const [isToolDockOpen, setIsToolDockOpen] = useState<boolean>(() => !isSmallViewport());
-  const [activeView, setActiveView] = useState<'practice' | 'profile'>('practice');
+  const [activeView, setActiveView] = useState<'practice' | 'profile' | 'admin'>('practice');
   const [loginDifficulty, setLoginDifficulty] = useState<StrokeDifficulty>('medium');
 
   // Canvas strokes (ephemeral per active attempt)
@@ -159,11 +191,58 @@ export function App() {
   const { activeInputMode, isTouchSupported, isManualOverride, setManualMode } =
     useTouchDetection();
 
-  const currentList = useMemo(() => {
-    if (language === 'thai') return THAI_CONSONANTS_LIST;
-    if (language === 'hindi') return getHindiList(hindiScript);
-    return getKanaList(script);
-  }, [language, script, hindiScript]);
+  const selectedCustomLanguage = useMemo(
+    () =>
+      classroomLanguages.find((l) => l.id === language && !l.isBuiltin) ?? null,
+    [classroomLanguages, language]
+  );
+
+  const activeCustomScriptId = useMemo(() => {
+    if (!selectedCustomLanguage) return '';
+    const match = selectedCustomLanguage.scripts.find((s) => s.id === script);
+    return match ? match.id : (selectedCustomLanguage.scripts[0]?.id ?? 'default');
+  }, [selectedCustomLanguage, script]);
+
+  const currentList = useMemo<KanaCharacter[]>(() => {
+    const activeLangRecord = classroomLanguages.find((l) => l.id === language);
+    const overrides = activeLangRecord?.characters ?? [];
+
+    if (selectedCustomLanguage) {
+      const merged = mergeCharactersWithOverrides(
+        [],
+        overrides,
+        activeCustomScriptId
+      ).map((m) => m.character);
+      if (merged.length > 0) return merged;
+      return [
+        {
+          char: '?',
+          romaji: 'No characters yet',
+          row: 'r0',
+          col: 0,
+          script: activeCustomScriptId,
+          unicode: '003f',
+          strokes: [],
+          numberPositions: [],
+        },
+      ];
+    }
+
+    const activeBuiltinScript =
+      language === 'thai' ? 'thai' : language === 'hindi' ? hindiScript : script;
+    const baseList = getBuiltinCharacters(language, activeBuiltinScript);
+    if (overrides.length === 0) return baseList;
+    return mergeCharactersWithOverrides(baseList, overrides, activeBuiltinScript).map(
+      (m) => m.character
+    );
+  }, [
+    classroomLanguages,
+    selectedCustomLanguage,
+    activeCustomScriptId,
+    language,
+    script,
+    hindiScript,
+  ]);
 
   const activeBucket = useMemo(
     () => getDifficultyBucket(progress, difficulty),
@@ -279,10 +358,79 @@ export function App() {
     };
   }, []);
 
-  // Track browser offline/online connectivity status
+  const refreshClassroomLanguages = useCallback(async () => {
+    try {
+      const langs = await fetchClassroomLanguages();
+      setClassroomLanguages(langs);
+    } catch {
+      // Ignore when offline
+    }
+  }, []);
+
+  const hydrateClassroomSession = useCallback(
+    async (user: ClassroomUser, chosenDifficulty?: StrokeDifficulty) => {
+      setClassroomUser(user);
+      const [langs, serverProg] = await Promise.all([
+        fetchClassroomLanguages().catch(() => []),
+        fetchServerProgress().catch(() => null),
+      ]);
+      setClassroomLanguages(langs);
+
+      const loginResult = loginWithUserName(usersStoreRef.current, user.displayName);
+      if (!loginResult) return;
+
+      let nextStore = loginResult.store;
+      if (serverProg) {
+        nextStore = updateUserProgressInStore(nextStore, loginResult.user.id, (localProg) =>
+          mergeProgressData(localProg, serverProg)
+        );
+      }
+      if (chosenDifficulty) {
+        nextStore = updateUserProgressInStore(nextStore, loginResult.user.id, (prev) => ({
+          ...prev,
+          updatedAt: nextTimestamp(prev.updatedAt),
+          preferences: {
+            ...prev.preferences,
+            difficulty: chosenDifficulty,
+          },
+        }));
+      }
+      saveUsersStore(nextStore);
+      setUsersStore(nextStore);
+      setCurrentUserId(loginResult.user.id);
+    },
+    []
+  );
+
+  // Detect hosted Classroom Server on mount & restore active session if present
+  useEffect(() => {
+    let cancelled = false;
+    void checkClassroomServerAvailable().then(async (available) => {
+      if (cancelled || !available) return;
+      setClassroomAvailable(true);
+      try {
+        const me = await getClassroomMe();
+        if (!cancelled && me) {
+          await hydrateClassroomSession(me);
+        }
+      } catch {
+        // Offline or unauthenticated
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrateClassroomSession]);
+
+  // Track browser offline/online connectivity status & flush queued progress sync
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const handleOnline = () => setIsOffline(false);
+    const handleOnline = () => {
+      setIsOffline(false);
+      if (classroomUser) {
+        void flushPendingProgressSync(classroomUser.id);
+      }
+    };
     const handleOffline = () => setIsOffline(true);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -290,7 +438,16 @@ export function App() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, []);
+  }, [classroomUser]);
+
+  // Sync progress to classroom server whenever it updates
+  useEffect(() => {
+    if (!classroomUser || !currentUser) return;
+    const timer = window.setTimeout(() => {
+      void syncProgressToServer(classroomUser.id, currentUser.progress);
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [classroomUser, currentUser]);
 
   const updateCurrentUserProgress = useCallback(
     (updater: (prev: PersistedProgressData) => PersistedProgressData) => {
@@ -387,7 +544,22 @@ export function App() {
     [resetCanvasForCharacter]
   );
 
+  const handleClassroomLogin = useCallback(
+    async (username: string, password: string) => {
+      const { user } = await classroomLogin(username, password);
+      shownSuccessModalCharsRef.current.clear();
+      await hydrateClassroomSession(user, loginDifficulty);
+      resetCanvasForCharacter();
+    },
+    [hydrateClassroomSession, loginDifficulty, resetCanvasForCharacter]
+  );
+
   const handleLogout = useCallback(() => {
+    if (classroomUser) {
+      void classroomLogout();
+      setClassroomUser(null);
+      setClassroomLanguages([]);
+    }
     removeTabSession(tabIdRef.current);
     setTabUserId(null);
     shownSuccessModalCharsRef.current.clear();
@@ -502,11 +674,27 @@ export function App() {
 
   const handleLanguageChange = useCallback(
     (nextLang: WritingLanguage) => {
-      if (!ENABLED_LANGUAGES.has(nextLang) || nextLang === language) return;
+      if (!enabledLanguagesSet.has(nextLang) || nextLang === language) return;
+      const customLang = classroomLanguages.find((l) => l.id === nextLang && !l.isBuiltin);
       updateCurrentUserProgress((prev) => {
+        if (customLang) {
+          const firstScript = customLang.scripts[0]?.id ?? 'default';
+          const firstChar =
+            (customLang.characters ?? []).find((c) => c.scriptId === firstScript)?.char ?? '?';
+          return {
+            ...prev,
+            updatedAt: nextTimestamp(prev.updatedAt),
+            resume: {
+              ...prev.resume,
+              language: nextLang,
+              script: firstScript,
+              selectedChar: firstChar,
+            },
+          };
+        }
         const nextScript =
           nextLang === 'japanese' &&
-          (prev.resume.script === 'thai' || prev.resume.script.startsWith('hindi'))
+          !['hiragana', 'katakana', 'kanji'].includes(prev.resume.script)
             ? 'hiragana'
             : prev.resume.script;
         const nextList =
@@ -528,7 +716,27 @@ export function App() {
       });
       resetCanvasForCharacter();
     },
-    [language, updateCurrentUserProgress, resetCanvasForCharacter]
+    [language, enabledLanguagesSet, classroomLanguages, updateCurrentUserProgress, resetCanvasForCharacter]
+  );
+
+  const handleCustomScriptChange = useCallback(
+    (nextScriptId: string) => {
+      if (!selectedCustomLanguage || nextScriptId === activeCustomScriptId) return;
+      const firstChar =
+        (selectedCustomLanguage.characters ?? []).find((c) => c.scriptId === nextScriptId)
+          ?.char ?? '?';
+      updateCurrentUserProgress((prev) => ({
+        ...prev,
+        updatedAt: nextTimestamp(prev.updatedAt),
+        resume: {
+          ...prev.resume,
+          script: nextScriptId,
+          selectedChar: firstChar,
+        },
+      }));
+      resetCanvasForCharacter();
+    },
+    [selectedCustomLanguage, activeCustomScriptId, updateCurrentUserProgress, resetCanvasForCharacter]
   );
 
   const handleHindiScriptChange = useCallback(
@@ -747,6 +955,8 @@ export function App() {
         difficulty={loginDifficulty}
         onDifficultyChange={setLoginDifficulty}
         onLogin={(name) => handleLogin(name, loginDifficulty)}
+        classroomAvailable={classroomAvailable}
+        onClassroomLogin={handleClassroomLogin}
       />
     );
   }
@@ -762,11 +972,13 @@ export function App() {
           <div>
             <h1 className="brand-title">Learn2Write</h1>
             <p className="brand-subtitle">
-              {language === 'thai'
-                ? 'Thai Script Stroke Practice'
-                : language === 'hindi'
-                  ? 'Hindi Devanagari Stroke Practice'
-                  : 'Japanese Kana Stroke Practice'}
+              {selectedCustomLanguage
+                ? `${selectedCustomLanguage.name} Classroom Practice`
+                : language === 'thai'
+                  ? 'Thai Script Stroke Practice'
+                  : language === 'hindi'
+                    ? 'Hindi Devanagari Stroke Practice'
+                    : 'Japanese Kana Stroke Practice'}
             </p>
           </div>
         </div>
@@ -811,6 +1023,18 @@ export function App() {
                 </span>
               )}
             </button>
+            {classroomUser?.role === 'admin' && (
+              <button
+                type="button"
+                className={`view-nav-btn ${activeView === 'admin' ? 'is-active' : ''}`}
+                onClick={() => setActiveView('admin')}
+                aria-current={activeView === 'admin' ? 'page' : undefined}
+                title="Classroom Admin"
+              >
+                <Shield size={14} />
+                <span>Admin</span>
+              </button>
+            )}
           </nav>
 
           <div className="language-select-wrap">
@@ -824,13 +1048,23 @@ export function App() {
               value={language}
               onChange={(e) => handleLanguageChange(e.target.value as WritingLanguage)}
             >
-              <option value="japanese">Japanese</option>
-              <option value="thai" disabled>
-                Thai (Disabled)
-              </option>
-              <option value="hindi" disabled>
-                Hindi (Disabled)
-              </option>
+              {classroomUser && classroomLanguages.length > 0 ? (
+                classroomLanguages.map((lang) => (
+                  <option key={lang.id} value={lang.id}>
+                    {lang.name}
+                  </option>
+                ))
+              ) : (
+                <>
+                  <option value="japanese">Japanese</option>
+                  <option value="thai" disabled>
+                    Thai (Disabled)
+                  </option>
+                  <option value="hindi" disabled>
+                    Hindi (Disabled)
+                  </option>
+                </>
+              )}
             </select>
           </div>
 
@@ -860,8 +1094,17 @@ export function App() {
         onLogout={handleLogout}
       />
 
-      {/* Main view: Practice workspace or Profile analytics page */}
-      {activeView === 'profile' ? (
+      {/* Main view: Practice workspace, Profile analytics page, or Classroom Admin */}
+      {activeView === 'admin' && classroomUser?.role === 'admin' ? (
+        <Suspense fallback={<div className="admin-shell">Loading Classroom Admin...</div>}>
+          <AdminDashboard
+            onBack={() => setActiveView('practice')}
+            onLanguagesChanged={() => {
+              void refreshClassroomLanguages();
+            }}
+          />
+        </Suspense>
+      ) : activeView === 'profile' ? (
         <ProfilePage
           currentUser={currentUser}
           localUsers={localUsers}
@@ -1063,7 +1306,24 @@ export function App() {
         </section>
 
         {/* Alphabet Selector Panel */}
-        {language === 'thai' ? (
+        {selectedCustomLanguage ? (
+          <ScriptGridPanel
+            title={selectedCustomLanguage.name}
+            sampleRange={
+              currentList.length > 0 && currentList[0].char !== '?'
+                ? `${currentList[0].char}–${currentList[currentList.length - 1].char}`
+                : ''
+            }
+            ariaLabel={`${selectedCustomLanguage.name} alphabet selector`}
+            items={currentList[0]?.char === '?' ? [] : currentList}
+            selected={selected}
+            onSelect={selectCharacter}
+            practicedChars={practicedChars}
+            scripts={selectedCustomLanguage.scripts}
+            activeScriptId={activeCustomScriptId}
+            onScriptChange={handleCustomScriptChange}
+          />
+        ) : language === 'thai' ? (
           <ScriptGridPanel
             title="Thai Consonants"
             sampleRange="ก–ฮ"
