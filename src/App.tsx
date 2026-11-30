@@ -153,6 +153,7 @@ export function App() {
   const [classroomProgress, setClassroomProgress] = useState<PersistedProgressData | null>(null);
   const [adminUpdateStatus, setAdminUpdateStatus] = useState<AppUpdateStatus | null>(null);
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState<boolean>(false);
+  const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
   const classroomUserRef = useRef<ClassroomUser | null>(null);
   classroomUserRef.current = classroomUser;
 
@@ -592,25 +593,31 @@ export function App() {
     [hydrateClassroomSession, loginDifficulty, resetCanvasForCharacter]
   );
 
-  const handleLogout = useCallback(() => {
+  const handleLogout = useCallback(async () => {
     const cu = classroomUserRef.current;
     if (cu) {
-      clearEncryptedClassroomCache(cu.id);
-      clearPendingProgressSync();
-      void classroomLogout();
-      setClassroomUser(null);
-      setClassroomProgress(null);
-      setClassroomLanguages([]);
-      setAdminUpdateStatus(null);
-      setUpdateBannerDismissed(false);
-      removeTabSession(tabIdRef.current);
-      setTabUserId(null);
-      shownSuccessModalCharsRef.current.clear();
-      setShowSuccessModal(false);
-      setShowFailureModal(false);
-      setActiveView('practice');
-      matchedAttemptCharRef.current = null;
-      setStrokes([]);
+      setIsLoggingOut(true);
+      try {
+        clearEncryptedClassroomCache(cu.id);
+        clearPendingProgressSync();
+        await classroomLogout();
+      } finally {
+        setClassroomUser(null);
+        setClassroomProgress(null);
+        setClassroomLanguages([]);
+        setAdminUpdateStatus(null);
+        setUpdateBannerDismissed(false);
+        setCurrentUserId(null);
+        removeTabSession(tabIdRef.current);
+        setTabUserId(null);
+        shownSuccessModalCharsRef.current.clear();
+        setShowSuccessModal(false);
+        setShowFailureModal(false);
+        setActiveView('practice');
+        matchedAttemptCharRef.current = null;
+        setStrokes([]);
+        setIsLoggingOut(false);
+      }
       return;
     }
     removeTabSession(tabIdRef.current);
@@ -1155,12 +1162,13 @@ export function App() {
           <div className="users-bar-actions">
             <button
               type="button"
-              className="users-logout-btn"
-              onClick={handleLogout}
+              className="users-action-btn is-logout"
+              disabled={isLoggingOut}
+              onClick={() => void handleLogout()}
               title={`Logout ${classroomUser.displayName}`}
             >
-              <LogOut size={13} />
-              <span>Logout</span>
+              <LogOut size={14} />
+              <span>{isLoggingOut ? 'Logging out...' : 'Logout'}</span>
             </button>
           </div>
         </section>
