@@ -16,14 +16,14 @@ export const DIFFICULTY_ORDER: StrokeDifficulty[] = [
   'easy',
   'medium',
   'strict',
-  'asian_parents',
+  'mastery',
 ];
 
 export const DIFFICULTY_LABELS: Record<StrokeDifficulty, string> = {
   easy: 'Easy',
   medium: 'Medium',
   strict: 'Strict',
-  asian_parents: 'Mastery',
+  mastery: 'Mastery',
 };
 
 interface DifficultyThresholds {
@@ -56,7 +56,7 @@ const DIFFICULTY_THRESHOLDS: Record<StrokeDifficulty, DifficultyThresholds> = {
     maxPeak: 14,
     maxEndpoint: 13,
   },
-  asian_parents: {
+  mastery: {
     maxAvgBidir: 4.0,
     maxDir: 5.5,
     maxOrdered: 6.5,

@@ -738,7 +738,7 @@ describe('Learn2Write App UI flows', () => {
 
     expect(validateDrawnCharacter(bowedStrokes, kana, 'easy').isMatch).toBe(true);
     expect(validateDrawnCharacter(bowedStrokes, kana, 'strict').isMatch).toBe(false);
-    expect(validateDrawnCharacter(bowedStrokes, kana, 'asian_parents').isMatch).toBe(false);
+    expect(validateDrawnCharacter(bowedStrokes, kana, 'mastery').isMatch).toBe(false);
 
     // UI stepper cycles Easy <- Medium -> Strict -> Parents Oversight
     renderLoggedInApp('Hana');
@@ -1178,7 +1178,7 @@ describe('Offline SPA and durable browser progress storage', () => {
     const easy = smoothStrokePoints(jittered, 'easy');
     const medium = smoothStrokePoints(jittered, 'medium');
     const strict = smoothStrokePoints(jittered, 'strict');
-    const asianParents = smoothStrokePoints(jittered, 'asian_parents');
+    const asianParents = smoothStrokePoints(jittered, 'mastery');
 
     // Endpoints are preserved
     expect(easy[0]).toEqual(jittered[0]);

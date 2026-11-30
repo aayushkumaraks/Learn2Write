@@ -2261,7 +2261,7 @@ button:disabled {
   color: #b7791f;
 }
 
-.difficulty-value.is-asian_parents {
+.difficulty-value.is-mastery {
   color: #c53030;
 }
 
@@ -2307,7 +2307,7 @@ button:disabled {
   color: #975a16;
 }
 
-.diff-pill-btn.is-active.is-asian_parents {
+.diff-pill-btn.is-active.is-mastery {
   background: #fdecec;
   border-color: #c53030;
   color: #c53030;
@@ -2357,7 +2357,7 @@ button:disabled {
   color: #975a16;
 }
 
-.nav-diff-badge.is-asian_parents {
+.nav-diff-badge.is-mastery {
   background: #fdecec;
   color: #c53030;
 }
