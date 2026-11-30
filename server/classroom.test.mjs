@@ -51,6 +51,13 @@ async function invokeHandler(handler, method, url, options = {}) {
   };
 }
 
+function extractCookiePair(headers) {
+  const raw = Array.isArray(headers['set-cookie'])
+    ? headers['set-cookie'][0]
+    : headers['set-cookie'];
+  return String(raw || '').split(';')[0];
+}
+
 test('Classroom SQLite server API supports admin language/stroke creation, student login, and progress sync', async () => {
   const db = openClassroomDb(':memory:');
   const handler = createClassroomHandler(db);
@@ -64,7 +71,9 @@ test('Classroom SQLite server API supports admin language/stroke creation, stude
   });
   assert.equal(adminLogin.status, 200);
   assert.equal(adminLogin.json.user.role, 'admin');
-  const adminCookie = `l2w_session=${adminLogin.json.token}`;
+  assert.equal(adminLogin.json.token, undefined);
+  const adminCookie = extractCookiePair(adminLogin.headers);
+  assert.ok(adminCookie.startsWith('l2w_session='));
 
   const createLang = await invokeHandler(handler, 'POST', '/api/admin/languages', {
     cookie: adminCookie,
@@ -109,7 +118,9 @@ test('Classroom SQLite server API supports admin language/stroke creation, stude
   });
   assert.equal(studentLogin.status, 200);
   assert.equal(studentLogin.json.user.role, 'student');
-  const studentCookie = `l2w_session=${studentLogin.json.token}`;
+  assert.equal(studentLogin.json.token, undefined);
+  const studentCookie = extractCookiePair(studentLogin.headers);
+  assert.ok(studentCookie.startsWith('l2w_session='));
 
   const forbidden = await invokeHandler(handler, 'GET', '/api/admin/students', {
     cookie: studentCookie,
@@ -260,6 +271,28 @@ test('Classroom SQLite server API supports admin language/stroke creation, stude
     cookie: adminCookie,
   });
   assert.equal(afterBulk.json.students.length, 0);
+
+  // Logout invalidates session token
+  const logoutRes = await invokeHandler(handler, 'POST', '/api/auth/logout', {
+    cookie: adminCookie,
+  });
+  assert.equal(logoutRes.status, 200);
+  const meAfterLogout = await invokeHandler(handler, 'GET', '/api/auth/me', {
+    cookie: adminCookie,
+  });
+  assert.equal(meAfterLogout.status, 401);
+
+  // Rate limiting blocks after 10 failed login attempts
+  for (let i = 0; i < 10; i++) {
+    const fail = await invokeHandler(handler, 'POST', '/api/auth/login', {
+      body: { username: 'admin', password: 'wrong-password' },
+    });
+    assert.equal(fail.status, 401);
+  }
+  const rateLimited = await invokeHandler(handler, 'POST', '/api/auth/login', {
+    body: { username: 'admin', password: 'wrong-password' },
+  });
+  assert.equal(rateLimited.status, 429);
 
   db.close();
 });

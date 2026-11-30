@@ -5,6 +5,7 @@ import {
   Gauge,
   Hand,
   Lock,
+  LogOut,
   MousePointer2,
   Pause,
   PenTool,
@@ -51,6 +52,7 @@ import {
   checkClassroomServerAvailable,
   classroomLogin,
   classroomLogout,
+  clearPendingProgressSync,
   fetchClassroomLanguages,
   fetchServerProgress,
   flushPendingProgressSync,
@@ -343,10 +345,10 @@ export function App() {
     };
   }, []);
 
-  // Maintain live presence heartbeat for this browser tab
+  // Maintain live presence heartbeat for local offline users only (never for classroom sessions)
   useEffect(() => {
     const tabId = tabIdRef.current;
-    const activeId = currentUser?.id ?? null;
+    const activeId = classroomUser ? null : (currentUser?.id ?? null);
     setTabUserId(activeId);
     heartbeatTabSession(tabId, activeId);
     setActiveBrowserUserIds(getActiveBrowserUserIds());
@@ -369,7 +371,7 @@ export function App() {
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handlePageHide);
     };
-  }, [currentUser?.id]);
+  }, [classroomUser, currentUser?.id]);
 
   // Clean up tab session on unmount
   useEffect(() => {
@@ -579,12 +581,23 @@ export function App() {
   );
 
   const handleLogout = useCallback(() => {
-    if (classroomUser) {
-      clearEncryptedClassroomCache(classroomUser.id);
+    const cu = classroomUserRef.current;
+    if (cu) {
+      clearEncryptedClassroomCache(cu.id);
+      clearPendingProgressSync();
       void classroomLogout();
       setClassroomUser(null);
       setClassroomProgress(null);
       setClassroomLanguages([]);
+      removeTabSession(tabIdRef.current);
+      setTabUserId(null);
+      shownSuccessModalCharsRef.current.clear();
+      setShowSuccessModal(false);
+      setShowFailureModal(false);
+      setActiveView('practice');
+      matchedAttemptCharRef.current = null;
+      setStrokes([]);
+      return;
     }
     removeTabSession(tabIdRef.current);
     setTabUserId(null);
@@ -1113,14 +1126,39 @@ export function App() {
         </div>
       </header>
 
-      {/* Local browser users bar (lists all local users, switch by name, logout) */}
-      <LocalUsersBar
-        currentUser={currentUser}
-        localUsers={localUsers}
-        activeBrowserUserIds={activeBrowserUserIds}
-        onSwitchUser={handleLogin}
-        onLogout={handleLogout}
-      />
+      {/* Classroom session bar or local browser users bar */}
+      {classroomUser ? (
+        <section className="users-bar" aria-label="Classroom session">
+          <div className="users-bar-left">
+            <span className="user-status-dot is-live" aria-hidden="true" />
+            <span>
+              <strong>{classroomUser.displayName}</strong>{' '}
+              <span className="admin-muted">
+                ({classroomUser.role === 'admin' ? 'Teacher Admin' : 'Student'})
+              </span>
+            </span>
+          </div>
+          <div className="users-bar-actions">
+            <button
+              type="button"
+              className="users-logout-btn"
+              onClick={handleLogout}
+              title={`Logout ${classroomUser.displayName}`}
+            >
+              <LogOut size={13} />
+              <span>Logout</span>
+            </button>
+          </div>
+        </section>
+      ) : (
+        <LocalUsersBar
+          currentUser={currentUser}
+          localUsers={localUsers}
+          activeBrowserUserIds={activeBrowserUserIds}
+          onSwitchUser={handleLogin}
+          onLogout={handleLogout}
+        />
+      )}
 
       {/* Main view: Practice workspace, Profile analytics page, or Classroom Admin */}
       {activeView === 'admin' && classroomUser?.role === 'admin' ? (

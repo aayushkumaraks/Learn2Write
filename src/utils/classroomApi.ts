@@ -62,8 +62,8 @@ export async function checkClassroomServerAvailable(): Promise<boolean> {
 export async function classroomLogin(
   username: string,
   password: string
-): Promise<{ user: ClassroomUser; token: string }> {
-  const data = await apiRequest<{ user: ClassroomUser; token: string; storageKey?: string }>(
+): Promise<{ user: ClassroomUser }> {
+  const data = await apiRequest<{ user: ClassroomUser; storageKey?: string }>(
     '/api/auth/login',
     {
       method: 'POST',
@@ -71,7 +71,7 @@ export async function classroomLogin(
     }
   );
   await setClassroomCryptoKey(data.storageKey);
-  return { user: data.user, token: data.token };
+  return { user: data.user };
 }
 
 export async function classroomLogout(): Promise<void> {

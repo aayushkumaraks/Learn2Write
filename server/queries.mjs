@@ -98,6 +98,7 @@ export const SESSION_QUERIES = {
     VALUES (?, ?, ?, ?)
   `,
   DELETE_BY_TOKEN: 'DELETE FROM sessions WHERE token = ?',
+  DELETE_EXPIRED: 'DELETE FROM sessions WHERE expires_at <= ?',
 };
 
 export const LANGUAGE_QUERIES = {

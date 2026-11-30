@@ -75,8 +75,9 @@ export function UserLoginScreen({
         </div>
 
         <p className="login-intro">
-          Enter your user name to track your writing progress offline in this browser. No password
-          needed.
+          {isClassroomMode
+            ? 'Sign in with your classroom username and PIN/password to practice and sync your progress.'
+            : 'Enter your user name to track your writing progress offline in this browser. No password needed.'}
         </p>
 
         <form className="login-form" onSubmit={handleSubmit} noValidate>

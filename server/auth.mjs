@@ -7,16 +7,40 @@ import {
   scryptSync,
   timingSafeEqual,
 } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 
 const SCRYPT_KEYLEN = 64;
 const SESSION_KEY_PEPPER = randomBytes(32).toString('hex');
+let cachedCipherKey = null;
 
 function getCredentialCipherKey() {
-  const secret =
-    process.env.CLASSROOM_CREDENTIAL_SECRET ||
-    process.env.CLASSROOM_ADMIN_PASSWORD ||
-    'learn2write-classroom-credential-key';
-  return createHash('sha256').update(secret).digest();
+  if (cachedCipherKey) return cachedCipherKey;
+  if (process.env.CLASSROOM_CREDENTIAL_SECRET) {
+    cachedCipherKey = createHash('sha256')
+      .update(process.env.CLASSROOM_CREDENTIAL_SECRET)
+      .digest();
+    return cachedCipherKey;
+  }
+
+  const secretPath = resolve(process.env.CLASSROOM_SECRET_PATH || './data/.classroom-secret');
+  try {
+    if (existsSync(secretPath)) {
+      const hex = readFileSync(secretPath, 'utf8').trim();
+      if (/^[0-9a-f]{64}$/i.test(hex)) {
+        cachedCipherKey = Buffer.from(hex, 'hex');
+        return cachedCipherKey;
+      }
+    }
+    const generated = randomBytes(32);
+    mkdirSync(dirname(secretPath), { recursive: true });
+    writeFileSync(secretPath, generated.toString('hex'), { mode: 0o600 });
+    cachedCipherKey = generated;
+    return cachedCipherKey;
+  } catch {
+    cachedCipherKey = randomBytes(32);
+    return cachedCipherKey;
+  }
 }
 
 export function encryptAdminCredential(plainText) {

@@ -241,8 +241,68 @@ function extractToken(req) {
   return cookies[SESSION_COOKIE] || null;
 }
 
+function isHttpsRequest(req) {
+  if (req.socket?.encrypted) return true;
+  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  return proto === 'https';
+}
+
+function buildSessionCookie(token, maxAgeSeconds, req) {
+  const parts = [
+    `${SESSION_COOKIE}=${token}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  if (isHttpsRequest(req)) {
+    parts.push('Secure');
+  }
+  return parts.join('; ');
+}
+
+const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 10;
+
 export function createClassroomHandler(db, options = {}) {
   const distDir = options.distDir ? resolve(options.distDir) : null;
+  const loginFailures = new Map();
+
+  function getLoginKey(req, username) {
+    const ip = req.socket?.remoteAddress || 'local';
+    return `${ip}:${username}`;
+  }
+
+  function checkLoginRateLimit(req, username) {
+    const key = getLoginKey(req, username);
+    const now = Date.now();
+    const record = loginFailures.get(key);
+    if (!record) return { blocked: false, retryAfterSec: 0 };
+    const recent = record.filter((ts) => now - ts < LOGIN_WINDOW_MS);
+    if (recent.length === 0) {
+      loginFailures.delete(key);
+      return { blocked: false, retryAfterSec: 0 };
+    }
+    loginFailures.set(key, recent);
+    if (recent.length >= LOGIN_MAX_FAILURES) {
+      const oldest = recent[0];
+      const retryAfterSec = Math.max(1, Math.ceil((LOGIN_WINDOW_MS - (now - oldest)) / 1000));
+      return { blocked: true, retryAfterSec };
+    }
+    return { blocked: false, retryAfterSec: 0 };
+  }
+
+  function recordLoginFailure(req, username) {
+    const key = getLoginKey(req, username);
+    const now = Date.now();
+    const recent = (loginFailures.get(key) || []).filter((ts) => now - ts < LOGIN_WINDOW_MS);
+    recent.push(now);
+    loginFailures.set(key, recent);
+  }
+
+  function clearLoginFailures(req, username) {
+    loginFailures.delete(getLoginKey(req, username));
+  }
 
   function getSessionUser(req) {
     const token = extractToken(req);
@@ -332,16 +392,30 @@ export function createClassroomHandler(db, options = {}) {
           return;
         }
 
+        const rateLimit = checkLoginRateLimit(req, username);
+        if (rateLimit.blocked) {
+          sendJson(
+            res,
+            429,
+            { error: `Too many failed login attempts. Try again in ${rateLimit.retryAfterSec}s.` },
+            { 'Retry-After': String(rateLimit.retryAfterSec) }
+          );
+          return;
+        }
+
         const userRow = db
           .prepare(USER_QUERIES.FIND_BY_USERNAME)
           .get(username);
         if (!userRow || !verifyPassword(password, userRow.password_hash)) {
+          recordLoginFailure(req, username);
           sendJson(res, 401, { error: 'Invalid username or password/PIN' });
           return;
         }
 
+        clearLoginFailures(req, username);
         const now = Date.now();
         const token = createSessionToken();
+        db.prepare(SESSION_QUERIES.DELETE_EXPIRED).run(now);
         db.prepare(SESSION_QUERIES.INSERT_SESSION).run(
           token,
           userRow.id,
@@ -355,11 +429,10 @@ export function createClassroomHandler(db, options = {}) {
           200,
           {
             user: toPublicUser(userRow),
-            token,
             storageKey: deriveClientStorageKey(token, userRow.id),
           },
           {
-            'Set-Cookie': `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+            'Set-Cookie': buildSessionCookie(token, Math.floor(SESSION_TTL_MS / 1000), req),
           }
         );
         return;
@@ -376,7 +449,7 @@ export function createClassroomHandler(db, options = {}) {
           200,
           { ok: true },
           {
-            'Set-Cookie': `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
+            'Set-Cookie': buildSessionCookie('', 0, req),
           }
         );
         return;
