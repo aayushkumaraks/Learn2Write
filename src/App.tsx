@@ -49,6 +49,7 @@ import type {
   WritingLanguage,
 } from './types/kana';
 import {
+  adminGetUpdateStatus,
   checkClassroomServerAvailable,
   classroomLogin,
   classroomLogout,
@@ -58,6 +59,7 @@ import {
   flushPendingProgressSync,
   getClassroomMe,
   syncProgressToServer,
+  type AppUpdateStatus,
 } from './utils/classroomApi';
 import {
   clearEncryptedClassroomCache,
@@ -149,6 +151,8 @@ export function App() {
   const [classroomUser, setClassroomUser] = useState<ClassroomUser | null>(null);
   const [classroomLanguages, setClassroomLanguages] = useState<ClassroomLanguage[]>([]);
   const [classroomProgress, setClassroomProgress] = useState<PersistedProgressData | null>(null);
+  const [adminUpdateStatus, setAdminUpdateStatus] = useState<AppUpdateStatus | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState<boolean>(false);
   const classroomUserRef = useRef<ClassroomUser | null>(null);
   classroomUserRef.current = classroomUser;
 
@@ -419,6 +423,14 @@ export function App() {
       }
       setClassroomProgress(mergedProg);
       await saveEncryptedClassroomCache(user.id, mergedProg);
+
+      if (user.role === 'admin') {
+        void adminGetUpdateStatus()
+          .then((status) => setAdminUpdateStatus(status))
+          .catch(() => {});
+      } else {
+        setAdminUpdateStatus(null);
+      }
     },
     []
   );
@@ -589,6 +601,8 @@ export function App() {
       setClassroomUser(null);
       setClassroomProgress(null);
       setClassroomLanguages([]);
+      setAdminUpdateStatus(null);
+      setUpdateBannerDismissed(false);
       removeTabSession(tabIdRef.current);
       setTabUserId(null);
       shownSuccessModalCharsRef.current.clear();
@@ -1160,6 +1174,36 @@ export function App() {
         />
       )}
 
+      {classroomUser?.role === 'admin' &&
+        adminUpdateStatus?.updateAvailable &&
+        !updateBannerDismissed &&
+        activeView !== 'admin' && (
+          <div className="admin-update-banner" role="status">
+            <span>
+              <strong>Update available on main:</strong> {adminUpdateStatus.behindCount} new{' '}
+              {adminUpdateStatus.behindCount === 1 ? 'commit' : 'commits'} (
+              <code>{adminUpdateStatus.currentCommit}</code> →{' '}
+              <code>{adminUpdateStatus.remoteCommit}</code>).
+            </span>
+            <div className="admin-row-actions">
+              <button
+                type="button"
+                className="admin-btn-primary"
+                onClick={() => setActiveView('admin')}
+              >
+                Review &amp; Update
+              </button>
+              <button
+                type="button"
+                className="admin-btn-secondary"
+                onClick={() => setUpdateBannerDismissed(true)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
       {/* Main view: Practice workspace, Profile analytics page, or Classroom Admin */}
       {activeView === 'admin' && classroomUser?.role === 'admin' ? (
         <Suspense fallback={<div className="admin-shell">Loading Classroom Admin...</div>}>
@@ -1168,6 +1212,8 @@ export function App() {
             onLanguagesChanged={() => {
               void refreshClassroomLanguages();
             }}
+            initialUpdateStatus={adminUpdateStatus}
+            onUpdateStatusChange={setAdminUpdateStatus}
           />
         </Suspense>
       ) : activeView === 'profile' ? (

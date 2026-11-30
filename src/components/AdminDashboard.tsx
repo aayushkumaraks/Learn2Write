@@ -23,6 +23,7 @@ import type {
 } from '../types/classroom';
 import type { StrokeNumberPos } from '../types/kana';
 import {
+  adminApplyUpdate,
   adminBulkDeleteStudents,
   adminCreateCharacter,
   adminCreateLanguage,
@@ -30,12 +31,14 @@ import {
   adminDeleteCharacter,
   adminDeleteLanguage,
   adminDeleteStudent,
+  adminGetUpdateStatus,
   adminListCharacters,
   adminListLanguages,
   adminListStudents,
   adminUpdateCharacter,
   adminUpdateLanguage,
   adminUpdateStudent,
+  type AppUpdateStatus,
 } from '../utils/classroomApi';
 import { createDefaultProgressData } from '../utils/progressStorage';
 import {
@@ -47,11 +50,18 @@ import { AdminStrokeEditor, type EditableStrokeCharacter } from './AdminStrokeEd
 interface AdminDashboardProps {
   onBack: () => void;
   onLanguagesChanged: () => void;
+  initialUpdateStatus?: AppUpdateStatus | null;
+  onUpdateStatusChange?: (status: AppUpdateStatus | null) => void;
 }
 
 type AdminTab = 'languages' | 'students' | 'progress';
 
-export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardProps) {
+export function AdminDashboard({
+  onBack,
+  onLanguagesChanged,
+  initialUpdateStatus = null,
+  onUpdateStatusChange,
+}: AdminDashboardProps) {
   const [tab, setTab] = useState<AdminTab>('languages');
   const [languages, setLanguages] = useState<ClassroomLanguage[]>([]);
   const [students, setStudents] = useState<ClassroomStudentRecord[]>([]);
@@ -59,6 +69,10 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
   const [characters, setCharacters] = useState<ClassroomCharacter[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(initialUpdateStatus);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
+  const [updateNotice, setUpdateNotice] = useState<string | null>(null);
 
   // Add Language form
   const [newLangName, setNewLangName] = useState('');
@@ -524,6 +538,47 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
     }
   };
 
+  const handleCheckForUpdates = async () => {
+    setCheckingUpdate(true);
+    setUpdateNotice(null);
+    setError(null);
+    try {
+      const status = await adminGetUpdateStatus();
+      setUpdateStatus(status);
+      onUpdateStatusChange?.(status);
+      if (!status.supported) {
+        setUpdateNotice(status.error || 'Git update check is unavailable in this environment.');
+      } else if (!status.updateAvailable) {
+        setUpdateNotice(`App is up to date (${status.currentBranch} @ ${status.currentCommit}).`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to check for updates');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleApplyUpdate = async () => {
+    setApplyingUpdate(true);
+    setUpdateNotice(null);
+    setError(null);
+    try {
+      const result = await adminApplyUpdate();
+      setUpdateNotice(
+        `Updated to ${result.currentCommit}. Refresh the browser (and restart the server if backend files changed).`
+      );
+      const refreshed = await adminGetUpdateStatus().catch(() => null);
+      if (refreshed) {
+        setUpdateStatus(refreshed);
+        onUpdateStatusChange?.(refreshed);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to apply update');
+    } finally {
+      setApplyingUpdate(false);
+    }
+  };
+
   return (
     <div className="admin-shell">
       <header className="admin-topbar">
@@ -564,6 +619,53 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
           </button>
         </div>
       )}
+
+      <div className="admin-update-bar">
+        <div className="admin-update-info">
+          <strong>App Updates (main)</strong>
+          {updateStatus?.supported ? (
+            <span className="admin-muted">
+              {updateStatus.updateAvailable
+                ? `${updateStatus.behindCount} new ${
+                    updateStatus.behindCount === 1 ? 'commit' : 'commits'
+                  } available (${updateStatus.currentCommit} → ${updateStatus.remoteCommit})`
+                : `Up to date (${updateStatus.currentBranch} @ ${updateStatus.currentCommit})`}
+            </span>
+          ) : (
+            <span className="admin-muted">Check origin/main for newer releases</span>
+          )}
+          {updateNotice && <div className="admin-update-notice">{updateNotice}</div>}
+          {updateStatus?.updateAvailable && updateStatus.commits.length > 0 && (
+            <ul className="admin-update-commits">
+              {updateStatus.commits.map((c, idx) => (
+                <li key={idx}>
+                  <code>{c}</code>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="admin-row-actions" style={{ flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="admin-btn-secondary"
+            disabled={checkingUpdate || applyingUpdate}
+            onClick={() => void handleCheckForUpdates()}
+          >
+            <RefreshCw size={14} /> {checkingUpdate ? 'Checking...' : 'Check Updates'}
+          </button>
+          {updateStatus?.updateAvailable && (
+            <button
+              type="button"
+              className="admin-btn-primary"
+              disabled={applyingUpdate}
+              onClick={() => void handleApplyUpdate()}
+            >
+              <Download size={14} /> {applyingUpdate ? 'Updating...' : 'Update from main'}
+            </button>
+          )}
+        </div>
+      </div>
 
       {loading ? (
         <p className="admin-muted">Loading classroom data...</p>

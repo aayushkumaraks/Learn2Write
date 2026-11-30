@@ -302,3 +302,32 @@ export async function adminUpdateCharacter(
 export async function adminDeleteCharacter(charId: string): Promise<void> {
   await apiRequest(`/api/admin/characters/${encodeURIComponent(charId)}`, { method: 'DELETE' });
 }
+
+export interface AppUpdateStatus {
+  supported: boolean;
+  currentBranch?: string;
+  currentCommit?: string;
+  remoteCommit?: string;
+  behindCount: number;
+  updateAvailable: boolean;
+  commits: string[];
+  error?: string;
+}
+
+export interface AppUpdateApplyResult {
+  ok: boolean;
+  currentCommit: string;
+  pullOutput: string;
+  buildOutput: string;
+  restartRecommended: boolean;
+}
+
+export async function adminGetUpdateStatus(): Promise<AppUpdateStatus> {
+  return apiRequest<AppUpdateStatus>('/api/admin/update/status');
+}
+
+export async function adminApplyUpdate(): Promise<AppUpdateApplyResult> {
+  return apiRequest<AppUpdateApplyResult>('/api/admin/update/apply', {
+    method: 'POST',
+  });
+}

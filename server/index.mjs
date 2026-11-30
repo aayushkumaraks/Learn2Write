@@ -1,8 +1,10 @@
+import { execFile as execFileCb } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import {
   createSessionToken,
   decryptAdminCredential,
@@ -264,8 +266,21 @@ function buildSessionCookie(token, maxAgeSeconds, req) {
 const LOGIN_WINDOW_MS = 5 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 10;
 
+const execFile = promisify(execFileCb);
+
 export function createClassroomHandler(db, options = {}) {
   const distDir = options.distDir ? resolve(options.distDir) : null;
+  const repoDir = options.repoDir ? resolve(options.repoDir) : resolve('.');
+  const runCmd =
+    options.runCommand ||
+    (async (cmd, args) => {
+      const { stdout, stderr } = await execFile(cmd, args, {
+        cwd: repoDir,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+        timeout: 30_000,
+      });
+      return { stdout: String(stdout || '').trim(), stderr: String(stderr || '').trim() };
+    });
   const loginFailures = new Map();
 
   function getLoginKey(req, username) {
@@ -958,6 +973,71 @@ export function createClassroomHandler(db, options = {}) {
           return;
         }
         sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // GET /api/admin/update/status
+      if (method === 'GET' && pathname === '/api/admin/update/status') {
+        const session = requireAdmin(req, res);
+        if (!session) return;
+        try {
+          await runCmd('git', ['fetch', 'origin', 'main', '--quiet']);
+          const [branchRes, headRes, remoteRes, countRes, logRes] = await Promise.all([
+            runCmd('git', ['rev-parse', '--abbrev-ref', 'HEAD']),
+            runCmd('git', ['rev-parse', '--short', 'HEAD']),
+            runCmd('git', ['rev-parse', '--short', 'origin/main']),
+            runCmd('git', ['rev-list', '--count', 'HEAD..origin/main']),
+            runCmd('git', ['log', '-n', '5', '--oneline', 'HEAD..origin/main']),
+          ]);
+          const behindCount = Number.parseInt(countRes.stdout, 10) || 0;
+          const commits = logRes.stdout
+            ? logRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean)
+            : [];
+          sendJson(res, 200, {
+            supported: true,
+            currentBranch: branchRes.stdout,
+            currentCommit: headRes.stdout,
+            remoteCommit: remoteRes.stdout,
+            behindCount,
+            updateAvailable: behindCount > 0,
+            commits,
+          });
+        } catch (err) {
+          sendJson(res, 200, {
+            supported: false,
+            updateAvailable: false,
+            behindCount: 0,
+            commits: [],
+            error: err instanceof Error ? err.message : 'Unable to check git updates',
+          });
+        }
+        return;
+      }
+
+      // POST /api/admin/update/apply
+      if (method === 'POST' && pathname === '/api/admin/update/apply') {
+        const session = requireAdmin(req, res);
+        if (!session) return;
+        try {
+          await runCmd('git', ['fetch', 'origin', 'main', '--quiet']);
+          const pullRes = await runCmd('git', ['pull', '--ff-only', 'origin', 'main']);
+          const buildRes = await runCmd('npm', ['run', 'build']);
+          const headRes = await runCmd('git', ['rev-parse', '--short', 'HEAD']);
+          sendJson(res, 200, {
+            ok: true,
+            currentCommit: headRes.stdout,
+            pullOutput: pullRes.stdout,
+            buildOutput: buildRes.stdout,
+            restartRecommended: true,
+          });
+        } catch (err) {
+          sendJson(res, 500, {
+            error:
+              err instanceof Error
+                ? `Update failed: ${err.message}`
+                : 'Failed to update from main branch',
+          });
+        }
         return;
       }
 
