@@ -23,7 +23,7 @@ export const DIFFICULTY_LABELS: Record<StrokeDifficulty, string> = {
   easy: 'Easy',
   medium: 'Medium',
   strict: 'Strict',
-  asian_parents: 'Parents Oversight',
+  asian_parents: 'Mastery',
 };
 
 interface DifficultyThresholds {

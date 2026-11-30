@@ -713,7 +713,7 @@ describe('Learn2Write App UI flows', () => {
     expect(clearBtn).toBeDisabled();
   });
 
-  it('levels stroke difficulty across Easy, Medium, Strict, Parents Oversight and enforces stricter curves', () => {
+  it('levels stroke difficulty across Easy, Medium, Strict, Mastery and enforces stricter curves', () => {
     const kana = HIRAGANA_LIST[0]; // あ
     const bowedFirstStroke = parseSvgPathToPolyline(kana.strokes[0]).map((p, idx, arr) => {
       const t = idx / Math.max(1, arr.length - 1);
@@ -756,7 +756,7 @@ describe('Learn2Write App UI flows', () => {
     fireEvent.click(upBtn);
     expect(label).toHaveTextContent('Strict');
     fireEvent.click(upBtn);
-    expect(label).toHaveTextContent('Parents Oversight');
+    expect(label).toHaveTextContent('Mastery');
     expect(upBtn).toBeDisabled();
   });
 });
