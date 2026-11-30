@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   Edit3,
+  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
@@ -547,9 +548,9 @@ export function AdminDashboard({
       setUpdateStatus(status);
       onUpdateStatusChange?.(status);
       if (!status.supported) {
-        setUpdateNotice(status.error || 'Git update check is unavailable in this environment.');
+        setUpdateNotice('Update check is unavailable in this environment.');
       } else if (!status.updateAvailable) {
-        setUpdateNotice(`App is up to date (${status.currentBranch} @ ${status.currentCommit}).`);
+        setUpdateNotice('Your app is already up to date.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to check for updates');
@@ -563,9 +564,9 @@ export function AdminDashboard({
     setUpdateNotice(null);
     setError(null);
     try {
-      const result = await adminApplyUpdate();
+      await adminApplyUpdate();
       setUpdateNotice(
-        `Updated to ${result.currentCommit}. Refresh the browser (and restart the server if backend files changed).`
+        'App updated successfully! Refresh the browser (and restart the server if needed).'
       );
       const refreshed = await adminGetUpdateStatus().catch(() => null);
       if (refreshed) {
@@ -622,30 +623,37 @@ export function AdminDashboard({
 
       <div className="admin-update-bar">
         <div className="admin-update-info">
-          <strong>App Updates (main)</strong>
+          <strong>App Updates</strong>
           {updateStatus?.supported ? (
             <span className="admin-muted">
               {updateStatus.updateAvailable
-                ? `${updateStatus.behindCount} new ${
-                    updateStatus.behindCount === 1 ? 'commit' : 'commits'
-                  } available (${updateStatus.currentCommit} → ${updateStatus.remoteCommit})`
-                : `Up to date (${updateStatus.currentBranch} @ ${updateStatus.currentCommit})`}
+                ? 'A new update is available — here is what is new:'
+                : 'Your app is up to date.'}
             </span>
           ) : (
-            <span className="admin-muted">Check origin/main for newer releases</span>
+            <span className="admin-muted">Check if a newer version of the app is available.</span>
           )}
           {updateNotice && <div className="admin-update-notice">{updateNotice}</div>}
-          {updateStatus?.updateAvailable && updateStatus.commits.length > 0 && (
+          {updateStatus?.updateAvailable && updateStatus.highlights.length > 0 && (
             <ul className="admin-update-commits">
-              {updateStatus.commits.map((c, idx) => (
-                <li key={idx}>
-                  <code>{c}</code>
-                </li>
+              {updateStatus.highlights.map((item, idx) => (
+                <li key={idx}>{item}</li>
               ))}
             </ul>
           )}
         </div>
         <div className="admin-row-actions" style={{ flexWrap: 'wrap' }}>
+          {updateStatus?.devLogsUrl && (
+            <a
+              className="admin-btn-secondary"
+              style={{ textDecoration: 'none' }}
+              href={updateStatus.devLogsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <ExternalLink size={14} /> Logs for devs
+            </a>
+          )}
           <button
             type="button"
             className="admin-btn-secondary"
@@ -661,7 +669,7 @@ export function AdminDashboard({
               disabled={applyingUpdate}
               onClick={() => void handleApplyUpdate()}
             >
-              <Download size={14} /> {applyingUpdate ? 'Updating...' : 'Update from main'}
+              <Download size={14} /> {applyingUpdate ? 'Updating...' : 'Update Now'}
             </button>
           )}
         </div>

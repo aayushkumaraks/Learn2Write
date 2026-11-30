@@ -266,6 +266,28 @@ function buildSessionCookie(token, maxAgeSeconds, req) {
 const LOGIN_WINDOW_MS = 5 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 10;
 
+function formatReleaseHighlight(subject) {
+  const cleaned = String(subject ?? '')
+    .trim()
+    .replace(/^[a-z]+(?:\([^)]*\))?:\s*/i, '');
+  if (!cleaned) return '';
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+function toWebRepoUrl(remoteUrl) {
+  const raw = String(remoteUrl ?? '').trim();
+  if (!raw) return null;
+  const sshMatch = raw.match(/^git@([^:]+):(.+?)(?:\.git)?$/);
+  if (sshMatch) {
+    return `https://${sshMatch[1]}/${sshMatch[2]}`;
+  }
+  const httpsMatch = raw.match(/^https?:\/\/([^/]+)\/(.+?)(?:\.git)?$/);
+  if (httpsMatch) {
+    return `https://${httpsMatch[1]}/${httpsMatch[2]}`;
+  }
+  return null;
+}
+
 const execFile = promisify(execFileCb);
 
 export function createClassroomHandler(db, options = {}) {
@@ -982,33 +1004,40 @@ export function createClassroomHandler(db, options = {}) {
         if (!session) return;
         try {
           await runCmd('git', ['fetch', 'origin', 'main', '--quiet']);
-          const [branchRes, headRes, remoteRes, countRes, logRes] = await Promise.all([
-            runCmd('git', ['rev-parse', '--abbrev-ref', 'HEAD']),
+          const [headRes, remoteRes, countRes, logRes, remoteUrlRes] = await Promise.all([
             runCmd('git', ['rev-parse', '--short', 'HEAD']),
             runCmd('git', ['rev-parse', '--short', 'origin/main']),
             runCmd('git', ['rev-list', '--count', 'HEAD..origin/main']),
-            runCmd('git', ['log', '-n', '5', '--oneline', 'HEAD..origin/main']),
+            runCmd('git', ['log', '-n', '10', '--format=%s', 'HEAD..origin/main']),
+            runCmd('git', ['config', '--get', 'remote.origin.url']).catch(() => ({ stdout: '' })),
           ]);
           const behindCount = Number.parseInt(countRes.stdout, 10) || 0;
-          const commits = logRes.stdout
-            ? logRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean)
+          const highlights = logRes.stdout
+            ? logRes.stdout
+                .split('\n')
+                .map(formatReleaseHighlight)
+                .filter(Boolean)
             : [];
+          const webRepoUrl = toWebRepoUrl(remoteUrlRes.stdout);
+          const devLogsUrl = webRepoUrl
+            ? behindCount > 0 && headRes.stdout && remoteRes.stdout
+              ? `${webRepoUrl}/compare/${headRes.stdout}...${remoteRes.stdout}`
+              : `${webRepoUrl}/commits/main`
+            : null;
           sendJson(res, 200, {
             supported: true,
-            currentBranch: branchRes.stdout,
-            currentCommit: headRes.stdout,
-            remoteCommit: remoteRes.stdout,
             behindCount,
             updateAvailable: behindCount > 0,
-            commits,
+            highlights,
+            devLogsUrl,
           });
-        } catch (err) {
+        } catch {
           sendJson(res, 200, {
             supported: false,
             updateAvailable: false,
             behindCount: 0,
-            commits: [],
-            error: err instanceof Error ? err.message : 'Unable to check git updates',
+            highlights: [],
+            devLogsUrl: null,
           });
         }
         return;
@@ -1020,14 +1049,10 @@ export function createClassroomHandler(db, options = {}) {
         if (!session) return;
         try {
           await runCmd('git', ['fetch', 'origin', 'main', '--quiet']);
-          const pullRes = await runCmd('git', ['pull', '--ff-only', 'origin', 'main']);
-          const buildRes = await runCmd('npm', ['run', 'build']);
-          const headRes = await runCmd('git', ['rev-parse', '--short', 'HEAD']);
+          await runCmd('git', ['pull', '--ff-only', 'origin', 'main']);
+          await runCmd('npm', ['run', 'build']);
           sendJson(res, 200, {
             ok: true,
-            currentCommit: headRes.stdout,
-            pullOutput: pullRes.stdout,
-            buildOutput: buildRes.stdout,
             restartRecommended: true,
           });
         } catch (err) {
@@ -1035,7 +1060,7 @@ export function createClassroomHandler(db, options = {}) {
             error:
               err instanceof Error
                 ? `Update failed: ${err.message}`
-                : 'Failed to update from main branch',
+                : 'Failed to apply update',
           });
         }
         return;

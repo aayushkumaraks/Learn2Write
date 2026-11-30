@@ -1180,10 +1180,7 @@ export function App() {
         activeView !== 'admin' && (
           <div className="admin-update-banner" role="status">
             <span>
-              <strong>Update available on main:</strong> {adminUpdateStatus.behindCount} new{' '}
-              {adminUpdateStatus.behindCount === 1 ? 'commit' : 'commits'} (
-              <code>{adminUpdateStatus.currentCommit}</code> →{' '}
-              <code>{adminUpdateStatus.remoteCommit}</code>).
+              <strong>New update available!</strong> Review what&apos;s new and update your app.
             </span>
             <div className="admin-row-actions">
               <button

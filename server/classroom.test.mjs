@@ -303,11 +303,11 @@ test('Admin-only git update endpoints restrict students and report/apply main up
   const handler = createClassroomHandler(db, {
     runCommand: async (cmd, args) => {
       calls.push([cmd, ...args]);
-      if (args[0] === 'rev-parse' && args[1] === '--abbrev-ref') return { stdout: 'main', stderr: '' };
       if (args[0] === 'rev-parse' && args[2] === 'HEAD') return { stdout: 'abc1234', stderr: '' };
       if (args[0] === 'rev-parse' && args[2] === 'origin/main') return { stdout: 'def5678', stderr: '' };
       if (args[0] === 'rev-list') return { stdout: '2', stderr: '' };
-      if (args[0] === 'log') return { stdout: 'def5678 feat: new\ncba4321 fix: bug', stderr: '' };
+      if (args[0] === 'log') return { stdout: 'feat: word practice\nfix(admin): faster reports', stderr: '' };
+      if (args[0] === 'config') return { stdout: 'https://github.com/aayushkumaraks/Learn2Write.git', stderr: '' };
       return { stdout: 'ok', stderr: '' };
     },
   });
@@ -343,7 +343,11 @@ test('Admin-only git update endpoints restrict students and report/apply main up
   assert.equal(adminCheck.status, 200);
   assert.equal(adminCheck.json.updateAvailable, true);
   assert.equal(adminCheck.json.behindCount, 2);
-  assert.equal(adminCheck.json.commits.length, 2);
+  assert.deepEqual(adminCheck.json.highlights, ['Word practice', 'Faster reports']);
+  assert.equal(
+    adminCheck.json.devLogsUrl,
+    'https://github.com/aayushkumaraks/Learn2Write/compare/abc1234...def5678'
+  );
 
   const adminApply = await invokeHandler(handler, 'POST', '/api/admin/update/apply', {
     cookie: adminCookie,

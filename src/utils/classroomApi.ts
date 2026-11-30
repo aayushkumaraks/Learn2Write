@@ -305,20 +305,14 @@ export async function adminDeleteCharacter(charId: string): Promise<void> {
 
 export interface AppUpdateStatus {
   supported: boolean;
-  currentBranch?: string;
-  currentCommit?: string;
-  remoteCommit?: string;
   behindCount: number;
   updateAvailable: boolean;
-  commits: string[];
-  error?: string;
+  highlights: string[];
+  devLogsUrl: string | null;
 }
 
 export interface AppUpdateApplyResult {
   ok: boolean;
-  currentCommit: string;
-  pullOutput: string;
-  buildOutput: string;
   restartRecommended: boolean;
 }
 
