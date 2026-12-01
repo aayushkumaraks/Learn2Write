@@ -1,5 +1,6 @@
 {
   "name": "learn2write",
+  "description": "Multi-language stroke-order and character writing practice web app (Japanese, Thai, Hindi, and custom scripts) with optional Classroom Mode.",
   "private": true,
   "version": "1.0.0",
   "packageManager": "npm@11.21.3",

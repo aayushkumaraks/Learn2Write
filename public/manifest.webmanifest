@@ -1,7 +1,7 @@
 {
   "name": "Learn2Write",
   "short_name": "Learn2Write",
-  "description": "Offline single-page app for Japanese Hiragana, Katakana, and daily-use Kanji stroke-order writing practice.",
+  "description": "Offline single-page app for multi-language stroke-order and character writing practice across Japanese, Thai, Hindi, and custom scripts.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

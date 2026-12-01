@@ -2,7 +2,7 @@
 
 ![Learn2Write Banner](./docs/banner.png)
 
-A stroke-order writing practice web app (React + TypeScript + Vite PWA) for learning Japanese (**Hiragana**, **Katakana**, and daily-use **Kanji**), with an optional self-hosted **Classroom Mode** (Node.js + SQLite) where teachers can add custom languages, draw custom alphabet strokes, manage student accounts, and track student progress.
+A multi-language stroke-order and character writing practice web app (React + TypeScript + Vite PWA) with built-in support for **Japanese** (**Hiragana**, **Katakana**, and daily-use **Kanji**), **Thai**, and **Hindi**, plus an optional self-hosted **Classroom Mode** (Node.js + SQLite) where teachers can add or edit custom languages, draw custom alphabet strokes, share/import stroke datasets, manage student accounts, and track student progress.
 
 - **Without a backend (e.g. GitHub Pages):** Runs as a 100% offline, zero-backend SPA using browser-local profiles (`localStorage` + `IndexedDB`).
 - **With the Classroom backend:** Automatically detects `/api/health`, enables Teacher (Admin) and Student login, custom languages/strokes, assignments, and SQLite progress sync with an offline queue.
@@ -14,12 +14,15 @@ A stroke-order writing practice web app (React + TypeScript + Vite PWA) for lear
 ## Features
 
 - **100% Offline Single-Page App & Auto-Updating Cache:** All built-in stroke datasets, styles, icons, and system font stacks are bundled locally with zero external runtime network requests. A build-generated Service Worker (`sw.js`) and Web App Manifest (`manifest.webmanifest`) precache the app shell for offline use (excluding `/api/` routes), use network-first navigation when online, clear old versioned caches automatically, and reload on Service Worker upgrades.
-- **Japanese Stroke Datasets:** Complete charts for **Hiragana** (46), **Katakana** (46), and daily-use **Kanji** (45) powered by KanjiVG stroke-order paths. *(Thai and Hindi are disabled by default in standalone mode and can be toggled on by an Admin in Classroom Mode.)*
+- **Built-in Multi-Language Datasets:**
+  - **Japanese:** Complete charts for **Hiragana** (46), **Katakana** (46), and daily-use **Kanji** (45) powered by KanjiVG stroke-order paths.
+  - **Thai & Hindi:** Built-in charts for **Thai** (44 consonants) and **Hindi** (vowels, consonants, and combinations) rendered and validated via font superimposition. *(Thai and Hindi are disabled by default in standalone mode and can be toggled on by an Admin in Classroom Mode.)*
 - **Four Difficulty Levels & Auto-Smoothing:** Switch between **Easy**, **Medium**, **Strict**, and **Mastery** from the login screen, toolbar stepper, or Profile page (with the active difficulty badge shown on the active **Practice** / **Profile** tab pill). **Easy** and **Medium** automatically smooth hand-drawn strokes, while **Strict** and **Mastery** evaluate raw curves. Progress and unlocked stages are tracked separately per difficulty.
 - **Gamified Stage Progression & Feedback:** Characters ahead stay locked until earlier ones are completed, with a pop-up prompt when clicking a locked character. Mismatches show a **Retry** pop-up until your first match on a character; succeeding plays a continuous confetti celebration and offers a one-time **Keep Practicing** / **Move Forward** modal before entering practice mode.
 - **Offline User-Name Profiles & Browser User List (Standalone Mode):** Log in or switch between local browser users using only a **User name** (no password). Progress is persisted locally in both `localStorage` and `IndexedDB` (with `navigator.storage.persist()` and cross-tab sync).
 - **Classroom Mode (Optional Node.js + SQLite Backend):**
-  - **Admin / Teacher Dashboard:** Toggle built-in languages on/off (with at least one language always enabled), create custom languages with script/category tabs (prefilled with *Vowels, Consonants*), and manually author or override character strokes for both **custom and built-in languages** using the interactive **Stroke Editor** (converts drawn strokes to `109×109` SVG paths with editable stroke numbers, live guide preview, and reset-to-default for built-in overrides).
+  - **Admin / Teacher Dashboard:** Toggle built-in languages (**Japanese**, **Thai**, **Hindi**) on/off (with at least one language always enabled), create or edit custom languages with adaptive script/category tabs (prefilled with *Vowels, Consonants*), and manually author or override character strokes for both **custom and built-in languages** using the interactive **Stroke Editor** (converts drawn strokes to `109×109` SVG paths with editable stroke numbers, live guide preview, and reset-to-default for built-in overrides).
+  - **Share & Import Stroke Datasets:** Export custom languages and strokes as shareable `.json` files (with author, dataset name, institution, and notes) and import shared stroke files directly into Classroom Mode.
   - **Student Management & Progress:** Create student accounts (username + PIN/password), assign enabled/custom languages per student, reset progress, and inspect per-student and per-character accuracy.
   - **Offline-Resilient Sync:** Students' practice saves locally immediately and syncs to SQLite, queuing updates in `localStorage` if offline and flushing automatically when reconnected.
 - **Collapsible Writing Tools Dock & Quick Canvas Actions:** A 2×2 **Brush & Ink** side dock (**2B Pencil**, **Calligraphy Brush**, **Ballpoint Pen**, **Felt Marker**, tip sizes, and ink colors) that starts collapsed on small viewports, alongside top-left floating icon-only **Undo** and **Clear** buttons on the canvas.
@@ -43,7 +46,7 @@ npm install
 
 ## Setup Without Backend (Standalone / Offline Mode)
 
-Use this mode if you only want the standard Japanese stroke practice app with local browser profiles (for example, on GitHub Pages or local static preview).
+Use this mode if you only want the standard offline stroke practice app with local browser profiles (for example, on GitHub Pages or local static preview).
 
 ### Local Development
 
