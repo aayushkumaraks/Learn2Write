@@ -2261,7 +2261,7 @@ button:disabled {
   color: #b7791f;
 }
 
-.difficulty-value.is-asian_parents {
+.difficulty-value.is-mastery {
   color: #c53030;
 }
 
@@ -2307,7 +2307,7 @@ button:disabled {
   color: #975a16;
 }
 
-.diff-pill-btn.is-active.is-asian_parents {
+.diff-pill-btn.is-active.is-mastery {
   background: #fdecec;
   border-color: #c53030;
   color: #c53030;
@@ -2357,7 +2357,7 @@ button:disabled {
   color: #975a16;
 }
 
-.nav-diff-badge.is-asian_parents {
+.nav-diff-badge.is-mastery {
   background: #fdecec;
   color: #c53030;
 }
@@ -2951,4 +2951,122 @@ button:disabled {
 
 .admin-switch.is-on .admin-switch-thumb {
   transform: translateX(16px);
+}
+
+.admin-pw-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.admin-pw-row input {
+  flex: 1 1 140px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 0.9rem;
+}
+
+.admin-students-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admin-cred-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.admin-pw-badge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--bg-beige);
+  color: var(--ink-primary);
+  font-size: 0.8rem;
+}
+
+.admin-icon-mini {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.admin-confirm-card {
+  width: min(420px, 100%);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 20px 50px rgba(43, 38, 35, 0.25);
+}
+
+.admin-confirm-card h3 {
+  margin: 0;
+}
+
+.admin-update-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink-primary);
+  font-size: 0.88rem;
+}
+
+.admin-update-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.admin-update-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.admin-update-notice {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.admin-update-commits {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
 }

@@ -713,7 +713,7 @@ describe('Learn2Write App UI flows', () => {
     expect(clearBtn).toBeDisabled();
   });
 
-  it('levels stroke difficulty across Easy, Medium, Strict, Parents Oversight and enforces stricter curves', () => {
+  it('levels stroke difficulty across Easy, Medium, Strict, Mastery and enforces stricter curves', () => {
     const kana = HIRAGANA_LIST[0]; // あ
     const bowedFirstStroke = parseSvgPathToPolyline(kana.strokes[0]).map((p, idx, arr) => {
       const t = idx / Math.max(1, arr.length - 1);
@@ -738,7 +738,7 @@ describe('Learn2Write App UI flows', () => {
 
     expect(validateDrawnCharacter(bowedStrokes, kana, 'easy').isMatch).toBe(true);
     expect(validateDrawnCharacter(bowedStrokes, kana, 'strict').isMatch).toBe(false);
-    expect(validateDrawnCharacter(bowedStrokes, kana, 'asian_parents').isMatch).toBe(false);
+    expect(validateDrawnCharacter(bowedStrokes, kana, 'mastery').isMatch).toBe(false);
 
     // UI stepper cycles Easy <- Medium -> Strict -> Parents Oversight
     renderLoggedInApp('Hana');
@@ -756,7 +756,7 @@ describe('Learn2Write App UI flows', () => {
     fireEvent.click(upBtn);
     expect(label).toHaveTextContent('Strict');
     fireEvent.click(upBtn);
-    expect(label).toHaveTextContent('Parents Oversight');
+    expect(label).toHaveTextContent('Mastery');
     expect(upBtn).toBeDisabled();
   });
 });
@@ -1178,7 +1178,7 @@ describe('Offline SPA and durable browser progress storage', () => {
     const easy = smoothStrokePoints(jittered, 'easy');
     const medium = smoothStrokePoints(jittered, 'medium');
     const strict = smoothStrokePoints(jittered, 'strict');
-    const asianParents = smoothStrokePoints(jittered, 'asian_parents');
+    const asianParents = smoothStrokePoints(jittered, 'mastery');
 
     // Endpoints are preserved
     expect(easy[0]).toEqual(jittered[0]);

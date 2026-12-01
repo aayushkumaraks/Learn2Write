@@ -5,6 +5,7 @@ import {
   Gauge,
   Hand,
   Lock,
+  LogOut,
   MousePointer2,
   Pause,
   PenTool,
@@ -48,15 +49,23 @@ import type {
   WritingLanguage,
 } from './types/kana';
 import {
+  adminGetUpdateStatus,
   checkClassroomServerAvailable,
   classroomLogin,
   classroomLogout,
+  clearPendingProgressSync,
   fetchClassroomLanguages,
   fetchServerProgress,
   flushPendingProgressSync,
   getClassroomMe,
   syncProgressToServer,
+  type AppUpdateStatus,
 } from './utils/classroomApi';
+import {
+  clearEncryptedClassroomCache,
+  loadEncryptedClassroomCache,
+  saveEncryptedClassroomCache,
+} from './utils/classroomCrypto';
 import {
   getBuiltinCharacters,
   mergeCharactersWithOverrides,
@@ -138,10 +147,29 @@ export function App() {
   const currentUserIdRef = useRef(currentUserId);
   currentUserIdRef.current = currentUserId;
 
-  const currentUser = currentUserId ? (usersStore.users[currentUserId] ?? null) : null;
   const [classroomAvailable, setClassroomAvailable] = useState<boolean>(false);
   const [classroomUser, setClassroomUser] = useState<ClassroomUser | null>(null);
   const [classroomLanguages, setClassroomLanguages] = useState<ClassroomLanguage[]>([]);
+  const [classroomProgress, setClassroomProgress] = useState<PersistedProgressData | null>(null);
+  const [adminUpdateStatus, setAdminUpdateStatus] = useState<AppUpdateStatus | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState<boolean>(false);
+  const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
+  const classroomUserRef = useRef<ClassroomUser | null>(null);
+  classroomUserRef.current = classroomUser;
+
+  const localCurrentUser = currentUserId ? (usersStore.users[currentUserId] ?? null) : null;
+  const currentUser = useMemo(() => {
+    if (classroomUser && classroomProgress) {
+      return {
+        id: classroomUser.id,
+        name: classroomUser.displayName,
+        createdAt: classroomUser.createdAt,
+        lastActiveAt: classroomUser.lastActiveAt,
+        progress: classroomProgress,
+      };
+    }
+    return localCurrentUser;
+  }, [classroomUser, classroomProgress, localCurrentUser]);
 
   const progress = currentUser?.progress ?? FALLBACK_PROGRESS;
 
@@ -322,10 +350,10 @@ export function App() {
     };
   }, []);
 
-  // Maintain live presence heartbeat for this browser tab
+  // Maintain live presence heartbeat for local offline users only (never for classroom sessions)
   useEffect(() => {
     const tabId = tabIdRef.current;
-    const activeId = currentUser?.id ?? null;
+    const activeId = classroomUser ? null : (currentUser?.id ?? null);
     setTabUserId(activeId);
     heartbeatTabSession(tabId, activeId);
     setActiveBrowserUserIds(getActiveBrowserUserIds());
@@ -348,7 +376,7 @@ export function App() {
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handlePageHide);
     };
-  }, [currentUser?.id]);
+  }, [classroomUser, currentUser?.id]);
 
   // Clean up tab session on unmount
   useEffect(() => {
@@ -370,34 +398,40 @@ export function App() {
   const hydrateClassroomSession = useCallback(
     async (user: ClassroomUser, chosenDifficulty?: StrokeDifficulty) => {
       setClassroomUser(user);
-      const [langs, serverProg] = await Promise.all([
+      const [langs, serverProg, cachedProg] = await Promise.all([
         fetchClassroomLanguages().catch(() => []),
         fetchServerProgress().catch(() => null),
+        loadEncryptedClassroomCache<PersistedProgressData>(user.id),
       ]);
       setClassroomLanguages(langs);
 
-      const loginResult = loginWithUserName(usersStoreRef.current, user.displayName);
-      if (!loginResult) return;
-
-      let nextStore = loginResult.store;
+      let mergedProg = createDefaultProgressData(Date.now());
+      if (cachedProg) {
+        mergedProg = mergeProgressData(mergedProg, cachedProg);
+      }
       if (serverProg) {
-        nextStore = updateUserProgressInStore(nextStore, loginResult.user.id, (localProg) =>
-          mergeProgressData(localProg, serverProg)
-        );
+        mergedProg = mergeProgressData(mergedProg, serverProg);
       }
       if (chosenDifficulty) {
-        nextStore = updateUserProgressInStore(nextStore, loginResult.user.id, (prev) => ({
-          ...prev,
-          updatedAt: nextTimestamp(prev.updatedAt),
+        mergedProg = {
+          ...mergedProg,
+          updatedAt: nextTimestamp(mergedProg.updatedAt),
           preferences: {
-            ...prev.preferences,
+            ...mergedProg.preferences,
             difficulty: chosenDifficulty,
           },
-        }));
+        };
       }
-      saveUsersStore(nextStore);
-      setUsersStore(nextStore);
-      setCurrentUserId(loginResult.user.id);
+      setClassroomProgress(mergedProg);
+      await saveEncryptedClassroomCache(user.id, mergedProg);
+
+      if (user.role === 'admin') {
+        void adminGetUpdateStatus()
+          .then((status) => setAdminUpdateStatus(status))
+          .catch(() => {});
+      } else {
+        setAdminUpdateStatus(null);
+      }
     },
     []
   );
@@ -440,17 +474,22 @@ export function App() {
     };
   }, [classroomUser]);
 
-  // Sync progress to classroom server whenever it updates
+  // Sync progress to encrypted local cache + classroom server whenever it updates
   useEffect(() => {
-    if (!classroomUser || !currentUser) return;
+    if (!classroomUser || !classroomProgress) return;
+    void saveEncryptedClassroomCache(classroomUser.id, classroomProgress);
     const timer = window.setTimeout(() => {
-      void syncProgressToServer(classroomUser.id, currentUser.progress);
+      void syncProgressToServer(classroomUser.id, classroomProgress);
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [classroomUser, currentUser]);
+  }, [classroomUser, classroomProgress]);
 
   const updateCurrentUserProgress = useCallback(
     (updater: (prev: PersistedProgressData) => PersistedProgressData) => {
+      if (classroomUserRef.current) {
+        setClassroomProgress((prev) => updater(prev ?? createDefaultProgressData(Date.now())));
+        return;
+      }
       const uid = currentUserIdRef.current;
       if (!uid) return;
       setUsersStore((prev) => updateUserProgressInStore(prev, uid, updater));
@@ -554,11 +593,32 @@ export function App() {
     [hydrateClassroomSession, loginDifficulty, resetCanvasForCharacter]
   );
 
-  const handleLogout = useCallback(() => {
-    if (classroomUser) {
-      void classroomLogout();
-      setClassroomUser(null);
-      setClassroomLanguages([]);
+  const handleLogout = useCallback(async () => {
+    const cu = classroomUserRef.current;
+    if (cu) {
+      setIsLoggingOut(true);
+      try {
+        clearEncryptedClassroomCache(cu.id);
+        clearPendingProgressSync();
+        await classroomLogout();
+      } finally {
+        setClassroomUser(null);
+        setClassroomProgress(null);
+        setClassroomLanguages([]);
+        setAdminUpdateStatus(null);
+        setUpdateBannerDismissed(false);
+        setCurrentUserId(null);
+        removeTabSession(tabIdRef.current);
+        setTabUserId(null);
+        shownSuccessModalCharsRef.current.clear();
+        setShowSuccessModal(false);
+        setShowFailureModal(false);
+        setActiveView('practice');
+        matchedAttemptCharRef.current = null;
+        setStrokes([]);
+        setIsLoggingOut(false);
+      }
+      return;
     }
     removeTabSession(tabIdRef.current);
     setTabUserId(null);
@@ -576,6 +636,7 @@ export function App() {
   }, []);
 
   const handleResetCurrentProfile = useCallback(() => {
+    if (classroomUserRef.current) return;
     const uid = currentUserIdRef.current;
     if (!uid) return;
     shownSuccessModalCharsRef.current.clear();
@@ -586,6 +647,7 @@ export function App() {
   }, [resetCanvasForCharacter]);
 
   const handleDeleteCurrentProfile = useCallback(() => {
+    if (classroomUserRef.current) return;
     const uid = currentUserIdRef.current;
     if (!uid) return;
     removeTabSession(tabIdRef.current);
@@ -1085,14 +1147,67 @@ export function App() {
         </div>
       </header>
 
-      {/* Local browser users bar (lists all local users, switch by name, logout) */}
-      <LocalUsersBar
-        currentUser={currentUser}
-        localUsers={localUsers}
-        activeBrowserUserIds={activeBrowserUserIds}
-        onSwitchUser={handleLogin}
-        onLogout={handleLogout}
-      />
+      {/* Classroom session bar or local browser users bar */}
+      {classroomUser ? (
+        <section className="users-bar" aria-label="Classroom session">
+          <div className="users-bar-left">
+            <span className="user-status-dot is-live" aria-hidden="true" />
+            <span>
+              <strong>{classroomUser.displayName}</strong>{' '}
+              <span className="admin-muted">
+                ({classroomUser.role === 'admin' ? 'Teacher Admin' : 'Student'})
+              </span>
+            </span>
+          </div>
+          <div className="users-bar-actions">
+            <button
+              type="button"
+              className="users-action-btn is-logout"
+              disabled={isLoggingOut}
+              onClick={() => void handleLogout()}
+              title={`Logout ${classroomUser.displayName}`}
+            >
+              <LogOut size={14} />
+              <span>{isLoggingOut ? 'Logging out...' : 'Logout'}</span>
+            </button>
+          </div>
+        </section>
+      ) : (
+        <LocalUsersBar
+          currentUser={currentUser}
+          localUsers={localUsers}
+          activeBrowserUserIds={activeBrowserUserIds}
+          onSwitchUser={handleLogin}
+          onLogout={handleLogout}
+        />
+      )}
+
+      {classroomUser?.role === 'admin' &&
+        adminUpdateStatus?.updateAvailable &&
+        !updateBannerDismissed &&
+        activeView !== 'admin' && (
+          <div className="admin-update-banner" role="status">
+            <span>
+              <strong>New update available!</strong> Review what&apos;s new and update your app.
+            </span>
+            <div className="admin-row-actions">
+              <button
+                type="button"
+                className="admin-btn-primary"
+                onClick={() => setActiveView('admin')}
+              >
+                Review &amp; Update
+              </button>
+              <button
+                type="button"
+                className="admin-btn-secondary"
+                onClick={() => setUpdateBannerDismissed(true)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* Main view: Practice workspace, Profile analytics page, or Classroom Admin */}
       {activeView === 'admin' && classroomUser?.role === 'admin' ? (
@@ -1102,6 +1217,8 @@ export function App() {
             onLanguagesChanged={() => {
               void refreshClassroomLanguages();
             }}
+            initialUpdateStatus={adminUpdateStatus}
+            onUpdateStatusChange={setAdminUpdateStatus}
           />
         </Suspense>
       ) : activeView === 'profile' ? (

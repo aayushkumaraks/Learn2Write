@@ -71,7 +71,7 @@ const VALID_DIFFICULTIES: ReadonlySet<StrokeDifficulty> = new Set([
   'easy',
   'medium',
   'strict',
-  'asian_parents',
+  'mastery',
 ]);
 const VALID_INK_HEXES: ReadonlySet<string> = new Set(INK_COLORS.map((c) => c.hex));
 

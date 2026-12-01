@@ -1,10 +1,15 @@
+import { execFile as execFileCb } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import {
   createSessionToken,
+  decryptAdminCredential,
+  deriveClientStorageKey,
+  encryptAdminCredential,
   hashPassword,
   normalizeDisplayName,
   normalizeUsername,
@@ -104,17 +109,97 @@ function safeJsonParse(raw, fallback) {
   }
 }
 
+function toSafeInt(val, fallback = 0) {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.floor(val) : fallback;
+}
+
+function mergeCharacterEntriesMonotonic(existingChars, incomingChars) {
+  const result = {};
+  const keys = new Set([
+    ...Object.keys(existingChars || {}),
+    ...Object.keys(incomingChars || {}),
+  ]);
+  for (const ch of keys) {
+    if (!ch) continue;
+    const prev = existingChars?.[ch];
+    const next = incomingChars?.[ch];
+    const practicedCount = Math.max(
+      toSafeInt(prev?.practicedCount, 0),
+      toSafeInt(next?.practicedCount, 0)
+    );
+    const matchedCount = Math.min(
+      practicedCount,
+      Math.max(toSafeInt(prev?.matchedCount, 0), toSafeInt(next?.matchedCount, 0))
+    );
+    if (practicedCount === 0 && matchedCount === 0) continue;
+    result[ch] = {
+      practicedCount: Math.max(1, practicedCount),
+      matchedCount,
+      firstPracticedAt:
+        toSafeInt(prev?.firstPracticedAt, 0) || toSafeInt(next?.firstPracticedAt, 0),
+      lastPracticedAt: Math.max(
+        toSafeInt(prev?.lastPracticedAt, 0),
+        toSafeInt(next?.lastPracticedAt, 0)
+      ),
+    };
+  }
+  return result;
+}
+
+/**
+ * Ensures student progress saved to SQLite is monotonic (never decreases or wipes counts)
+ * and clamps matchedCount <= practicedCount.
+ */
+function mergeProgressMonotonic(existing, incoming) {
+  if (!existing || typeof existing !== 'object') {
+    const mergedChars = mergeCharacterEntriesMonotonic({}, incoming?.characters);
+    return {
+      ...incoming,
+      characters: mergedChars,
+      practicedChars: Array.from(
+        new Set([
+          ...(Array.isArray(incoming?.practicedChars) ? incoming.practicedChars : []),
+          ...Object.keys(mergedChars),
+        ])
+      ),
+    };
+  }
+  const mergedChars = mergeCharacterEntriesMonotonic(existing.characters, incoming?.characters);
+  const practicedSet = new Set([
+    ...(Array.isArray(existing.practicedChars) ? existing.practicedChars : []),
+    ...(Array.isArray(incoming?.practicedChars) ? incoming.practicedChars : []),
+    ...Object.keys(mergedChars),
+  ]);
+  return {
+    ...existing,
+    ...incoming,
+    updatedAt: Math.max(toSafeInt(existing.updatedAt, 0), toSafeInt(incoming?.updatedAt, 0)),
+    practicedChars: Array.from(practicedSet),
+    characters: mergedChars,
+  };
+}
+
 function toPublicUser(row) {
   return {
     id: row.id,
     username: row.username,
     displayName: row.display_name,
+    email: row.email || null,
     role: row.role,
     assignedLanguages: row.assigned_languages
       ? safeJsonParse(row.assigned_languages, null)
       : null,
     createdAt: row.created_at,
     lastActiveAt: row.last_active_at,
+  };
+}
+
+function toAdminStudentDto(row) {
+  return {
+    ...toPublicUser(row),
+    password: row.admin_encrypted_password
+      ? decryptAdminCredential(row.admin_encrypted_password)
+      : null,
   };
 }
 
@@ -158,8 +243,103 @@ function extractToken(req) {
   return cookies[SESSION_COOKIE] || null;
 }
 
+function isHttpsRequest(req) {
+  if (req.socket?.encrypted) return true;
+  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  return proto === 'https';
+}
+
+function buildSessionCookie(token, maxAgeSeconds, req) {
+  const parts = [
+    `${SESSION_COOKIE}=${token}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  if (isHttpsRequest(req)) {
+    parts.push('Secure');
+  }
+  return parts.join('; ');
+}
+
+const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 10;
+
+function formatReleaseHighlight(subject) {
+  const cleaned = String(subject ?? '')
+    .trim()
+    .replace(/^[a-z]+(?:\([^)]*\))?:\s*/i, '');
+  if (!cleaned) return '';
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+function toWebRepoUrl(remoteUrl) {
+  const raw = String(remoteUrl ?? '').trim();
+  if (!raw) return null;
+  const sshMatch = raw.match(/^git@([^:]+):(.+?)(?:\.git)?$/);
+  if (sshMatch) {
+    return `https://${sshMatch[1]}/${sshMatch[2]}`;
+  }
+  const httpsMatch = raw.match(/^https?:\/\/([^/]+)\/(.+?)(?:\.git)?$/);
+  if (httpsMatch) {
+    return `https://${httpsMatch[1]}/${httpsMatch[2]}`;
+  }
+  return null;
+}
+
+const execFile = promisify(execFileCb);
+
 export function createClassroomHandler(db, options = {}) {
   const distDir = options.distDir ? resolve(options.distDir) : null;
+  const repoDir = options.repoDir ? resolve(options.repoDir) : resolve('.');
+  const runCmd =
+    options.runCommand ||
+    (async (cmd, args) => {
+      const { stdout, stderr } = await execFile(cmd, args, {
+        cwd: repoDir,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+        timeout: 30_000,
+      });
+      return { stdout: String(stdout || '').trim(), stderr: String(stderr || '').trim() };
+    });
+  const loginFailures = new Map();
+
+  function getLoginKey(req, username) {
+    const ip = req.socket?.remoteAddress || 'local';
+    return `${ip}:${username}`;
+  }
+
+  function checkLoginRateLimit(req, username) {
+    const key = getLoginKey(req, username);
+    const now = Date.now();
+    const record = loginFailures.get(key);
+    if (!record) return { blocked: false, retryAfterSec: 0 };
+    const recent = record.filter((ts) => now - ts < LOGIN_WINDOW_MS);
+    if (recent.length === 0) {
+      loginFailures.delete(key);
+      return { blocked: false, retryAfterSec: 0 };
+    }
+    loginFailures.set(key, recent);
+    if (recent.length >= LOGIN_MAX_FAILURES) {
+      const oldest = recent[0];
+      const retryAfterSec = Math.max(1, Math.ceil((LOGIN_WINDOW_MS - (now - oldest)) / 1000));
+      return { blocked: true, retryAfterSec };
+    }
+    return { blocked: false, retryAfterSec: 0 };
+  }
+
+  function recordLoginFailure(req, username) {
+    const key = getLoginKey(req, username);
+    const now = Date.now();
+    const recent = (loginFailures.get(key) || []).filter((ts) => now - ts < LOGIN_WINDOW_MS);
+    recent.push(now);
+    loginFailures.set(key, recent);
+  }
+
+  function clearLoginFailures(req, username) {
+    loginFailures.delete(getLoginKey(req, username));
+  }
 
   function getSessionUser(req) {
     const token = extractToken(req);
@@ -249,16 +429,30 @@ export function createClassroomHandler(db, options = {}) {
           return;
         }
 
+        const rateLimit = checkLoginRateLimit(req, username);
+        if (rateLimit.blocked) {
+          sendJson(
+            res,
+            429,
+            { error: `Too many failed login attempts. Try again in ${rateLimit.retryAfterSec}s.` },
+            { 'Retry-After': String(rateLimit.retryAfterSec) }
+          );
+          return;
+        }
+
         const userRow = db
           .prepare(USER_QUERIES.FIND_BY_USERNAME)
           .get(username);
         if (!userRow || !verifyPassword(password, userRow.password_hash)) {
+          recordLoginFailure(req, username);
           sendJson(res, 401, { error: 'Invalid username or password/PIN' });
           return;
         }
 
+        clearLoginFailures(req, username);
         const now = Date.now();
         const token = createSessionToken();
+        db.prepare(SESSION_QUERIES.DELETE_EXPIRED).run(now);
         db.prepare(SESSION_QUERIES.INSERT_SESSION).run(
           token,
           userRow.id,
@@ -270,9 +464,12 @@ export function createClassroomHandler(db, options = {}) {
         sendJson(
           res,
           200,
-          { user: toPublicUser(userRow), token },
           {
-            'Set-Cookie': `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+            user: toPublicUser(userRow),
+            storageKey: deriveClientStorageKey(token, userRow.id),
+          },
+          {
+            'Set-Cookie': buildSessionCookie(token, Math.floor(SESSION_TTL_MS / 1000), req),
           }
         );
         return;
@@ -289,7 +486,7 @@ export function createClassroomHandler(db, options = {}) {
           200,
           { ok: true },
           {
-            'Set-Cookie': `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
+            'Set-Cookie': buildSessionCookie('', 0, req),
           }
         );
         return;
@@ -299,7 +496,10 @@ export function createClassroomHandler(db, options = {}) {
       if (method === 'GET' && pathname === '/api/auth/me') {
         const session = requireAuth(req, res);
         if (!session) return;
-        sendJson(res, 200, { user: toPublicUser(session.user) });
+        sendJson(res, 200, {
+          user: toPublicUser(session.user),
+          storageKey: deriveClientStorageKey(session.token, session.user.id),
+        });
         return;
       }
 
@@ -360,8 +560,11 @@ export function createClassroomHandler(db, options = {}) {
           sendJson(res, 400, { error: 'Missing progress payload' });
           return;
         }
+        const existingRow = db.prepare(PROGRESS_QUERIES.FIND_BY_USER_ID).get(session.user.id);
+        const existingProg = existingRow ? safeJsonParse(existingRow.progress_json, null) : null;
+        const safeProgress = mergeProgressMonotonic(existingProg, body.progress);
         const now = Date.now();
-        const serialized = JSON.stringify(body.progress);
+        const serialized = JSON.stringify(safeProgress);
         db.prepare(PROGRESS_QUERIES.UPSERT_FOR_USER).run(session.user.id, serialized, now);
         sendJson(res, 200, { ok: true, updatedAt: now });
         return;
@@ -376,7 +579,7 @@ export function createClassroomHandler(db, options = {}) {
         const rows = db.prepare(USER_QUERIES.LIST_STUDENTS_WITH_PROGRESS).all();
 
         const students = rows.map((r) => ({
-          ...toPublicUser(r),
+          ...toAdminStudentDto(r),
           progress: r.progress_json ? safeJsonParse(r.progress_json, null) : null,
           progressUpdatedAt: r.progress_updated_at || 0,
         }));
@@ -391,6 +594,10 @@ export function createClassroomHandler(db, options = {}) {
         const body = await readJsonBody(req);
         const displayName = normalizeDisplayName(body.displayName || body.username);
         const username = normalizeUsername(body.username || displayName);
+        const email =
+          typeof body.email === 'string' && body.email.trim().length > 0
+            ? body.email.trim().toLowerCase()
+            : null;
         const pin = String(body.pin ?? body.password ?? '').trim();
         if (!username || !displayName || !pin) {
           sendJson(res, 400, { error: 'Username, display name, and PIN/password are required' });
@@ -413,15 +620,17 @@ export function createClassroomHandler(db, options = {}) {
           id,
           username,
           displayName,
+          email,
           'student',
           hashPassword(pin),
+          encryptAdminCredential(pin),
           assigned,
           now,
           now
         );
 
         const created = db.prepare(USER_QUERIES.FIND_BY_ID).get(id);
-        sendJson(res, 201, { student: { ...toPublicUser(created), progress: null } });
+        sendJson(res, 201, { student: { ...toAdminStudentDto(created), progress: null } });
         return;
       }
 
@@ -442,10 +651,18 @@ export function createClassroomHandler(db, options = {}) {
           body.displayName !== undefined
             ? normalizeDisplayName(body.displayName)
             : existing.display_name;
-        const passwordHash =
-          body.pin || body.password
-            ? hashPassword(String(body.pin ?? body.password).trim())
-            : existing.password_hash;
+        const email =
+          body.email !== undefined
+            ? typeof body.email === 'string' && body.email.trim().length > 0
+              ? body.email.trim().toLowerCase()
+              : null
+            : existing.email;
+        const newPin =
+          body.pin || body.password ? String(body.pin ?? body.password).trim() : null;
+        const passwordHash = newPin ? hashPassword(newPin) : existing.password_hash;
+        const encryptedPw = newPin
+          ? encryptAdminCredential(newPin)
+          : existing.admin_encrypted_password;
         const assignedLanguages =
           body.assignedLanguages === null
             ? null
@@ -455,23 +672,43 @@ export function createClassroomHandler(db, options = {}) {
 
         db.prepare(USER_QUERIES.UPDATE_STUDENT).run(
           displayName || existing.display_name,
+          email,
           passwordHash,
+          encryptedPw,
           assignedLanguages,
           studentId
         );
-
-        if (body.resetProgress === true) {
-          db.prepare(PROGRESS_QUERIES.DELETE_BY_USER_ID).run(studentId);
-        }
 
         const updated = db.prepare(USER_QUERIES.FIND_BY_ID).get(studentId);
         const progRow = db.prepare(PROGRESS_QUERIES.FIND_JSON_BY_USER_ID).get(studentId);
         sendJson(res, 200, {
           student: {
-            ...toPublicUser(updated),
+            ...toAdminStudentDto(updated),
             progress: progRow ? safeJsonParse(progRow.progress_json, null) : null,
           },
         });
+        return;
+      }
+
+      // POST /api/admin/students/bulk-delete
+      if (method === 'POST' && pathname === '/api/admin/students/bulk-delete') {
+        const session = requireAdmin(req, res);
+        if (!session) return;
+        const body = await readJsonBody(req);
+        const ids = Array.isArray(body.ids)
+          ? body.ids.map(String).filter(Boolean)
+          : [];
+        if (ids.length === 0) {
+          sendJson(res, 400, { error: 'Select at least one student to delete' });
+          return;
+        }
+        const delStmt = db.prepare(USER_QUERIES.DELETE_STUDENT_BY_ID);
+        let deletedCount = 0;
+        for (const id of ids) {
+          const info = delStmt.run(id);
+          deletedCount += info.changes;
+        }
+        sendJson(res, 200, { ok: true, deletedCount });
         return;
       }
 
@@ -758,6 +995,74 @@ export function createClassroomHandler(db, options = {}) {
           return;
         }
         sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // GET /api/admin/update/status
+      if (method === 'GET' && pathname === '/api/admin/update/status') {
+        const session = requireAdmin(req, res);
+        if (!session) return;
+        try {
+          await runCmd('git', ['fetch', 'origin', 'main', '--quiet']);
+          const [headRes, remoteRes, countRes, logRes, remoteUrlRes] = await Promise.all([
+            runCmd('git', ['rev-parse', '--short', 'HEAD']),
+            runCmd('git', ['rev-parse', '--short', 'origin/main']),
+            runCmd('git', ['rev-list', '--count', 'HEAD..origin/main']),
+            runCmd('git', ['log', '-n', '10', '--format=%s', 'HEAD..origin/main']),
+            runCmd('git', ['config', '--get', 'remote.origin.url']).catch(() => ({ stdout: '' })),
+          ]);
+          const behindCount = Number.parseInt(countRes.stdout, 10) || 0;
+          const highlights = logRes.stdout
+            ? logRes.stdout
+                .split('\n')
+                .map(formatReleaseHighlight)
+                .filter(Boolean)
+            : [];
+          const webRepoUrl = toWebRepoUrl(remoteUrlRes.stdout);
+          const devLogsUrl = webRepoUrl
+            ? behindCount > 0 && headRes.stdout && remoteRes.stdout
+              ? `${webRepoUrl}/compare/${headRes.stdout}...${remoteRes.stdout}`
+              : `${webRepoUrl}/commits/main`
+            : null;
+          sendJson(res, 200, {
+            supported: true,
+            behindCount,
+            updateAvailable: behindCount > 0,
+            highlights,
+            devLogsUrl,
+          });
+        } catch {
+          sendJson(res, 200, {
+            supported: false,
+            updateAvailable: false,
+            behindCount: 0,
+            highlights: [],
+            devLogsUrl: null,
+          });
+        }
+        return;
+      }
+
+      // POST /api/admin/update/apply
+      if (method === 'POST' && pathname === '/api/admin/update/apply') {
+        const session = requireAdmin(req, res);
+        if (!session) return;
+        try {
+          await runCmd('git', ['fetch', 'origin', 'main', '--quiet']);
+          await runCmd('git', ['pull', '--ff-only', 'origin', 'main']);
+          await runCmd('npm', ['run', 'build']);
+          sendJson(res, 200, {
+            ok: true,
+            restartRecommended: true,
+          });
+        } catch (err) {
+          sendJson(res, 500, {
+            error:
+              err instanceof Error
+                ? `Update failed: ${err.message}`
+                : 'Failed to apply update',
+          });
+        }
         return;
       }
 

@@ -3,8 +3,16 @@ import {
   ArrowLeft,
   BarChart3,
   BookOpen,
+  Copy,
+  Download,
   Edit3,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Mail,
   Plus,
+  RefreshCw,
   RotateCcw,
   Trash2,
   Users,
@@ -16,18 +24,22 @@ import type {
 } from '../types/classroom';
 import type { StrokeNumberPos } from '../types/kana';
 import {
+  adminApplyUpdate,
+  adminBulkDeleteStudents,
   adminCreateCharacter,
   adminCreateLanguage,
   adminCreateStudent,
   adminDeleteCharacter,
   adminDeleteLanguage,
   adminDeleteStudent,
+  adminGetUpdateStatus,
   adminListCharacters,
   adminListLanguages,
   adminListStudents,
   adminUpdateCharacter,
   adminUpdateLanguage,
   adminUpdateStudent,
+  type AppUpdateStatus,
 } from '../utils/classroomApi';
 import { createDefaultProgressData } from '../utils/progressStorage';
 import {
@@ -39,11 +51,18 @@ import { AdminStrokeEditor, type EditableStrokeCharacter } from './AdminStrokeEd
 interface AdminDashboardProps {
   onBack: () => void;
   onLanguagesChanged: () => void;
+  initialUpdateStatus?: AppUpdateStatus | null;
+  onUpdateStatusChange?: (status: AppUpdateStatus | null) => void;
 }
 
 type AdminTab = 'languages' | 'students' | 'progress';
 
-export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardProps) {
+export function AdminDashboard({
+  onBack,
+  onLanguagesChanged,
+  initialUpdateStatus = null,
+  onUpdateStatusChange,
+}: AdminDashboardProps) {
   const [tab, setTab] = useState<AdminTab>('languages');
   const [languages, setLanguages] = useState<ClassroomLanguage[]>([]);
   const [students, setStudents] = useState<ClassroomStudentRecord[]>([]);
@@ -51,6 +70,10 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
   const [characters, setCharacters] = useState<ClassroomCharacter[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(initialUpdateStatus);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
+  const [updateNotice, setUpdateNotice] = useState<string | null>(null);
 
   // Add Language form
   const [newLangName, setNewLangName] = useState('');
@@ -66,11 +89,35 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
   // Add Student form
   const [newStudentName, setNewStudentName] = useState('');
   const [newStudentUser, setNewStudentUser] = useState('');
+  const [newStudentEmail, setNewStudentEmail] = useState('');
   const [newStudentPin, setNewStudentPin] = useState('');
   const [newStudentAssigned, setNewStudentAssigned] = useState<string[] | null>(null);
 
+  // Student password reset, visibility, share & bulk delete selection
+  const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(new Set());
+  const [resettingPwStudentId, setResettingPwStudentId] = useState<string | null>(null);
+  const [resetPwValue, setResetPwValue] = useState('');
+  const [revealedPwIds, setRevealedPwIds] = useState<Set<string>>(new Set());
+  const [copiedStudentId, setCopiedStudentId] = useState<string | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<
+    | { mode: 'single'; student: ClassroomStudentRecord }
+    | { mode: 'bulk'; ids: string[] }
+    | null
+  >(null);
+
   // Expanded progress student
   const [expandedStudentId, setExpandedStudentId] = useState<string | null>(null);
+
+  const generatePassword = (length = 8): string => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+    const bytes = new Uint8Array(length);
+    crypto.getRandomValues(bytes);
+    let out = '';
+    for (let i = 0; i < length; i++) {
+      out += alphabet[bytes[i] % alphabet.length];
+    }
+    return out;
+  };
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -286,12 +333,14 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
       const created = await adminCreateStudent({
         displayName: newStudentName.trim(),
         username,
+        email: newStudentEmail.trim() || null,
         pin: newStudentPin.trim(),
         assignedLanguages: newStudentAssigned,
       });
       setStudents((prev) => [...prev, created]);
       setNewStudentName('');
       setNewStudentUser('');
+      setNewStudentEmail('');
       setNewStudentPin('');
       setNewStudentAssigned(null);
     } catch (err) {
@@ -313,21 +362,221 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
     }
   };
 
-  const handleResetStudentProgress = async (student: ClassroomStudentRecord) => {
+  const handleSaveStudentPassword = async (studentId: string) => {
+    const trimmed = resetPwValue.trim();
+    if (!trimmed) {
+      setError('Password / PIN cannot be empty.');
+      return;
+    }
     try {
-      const updated = await adminUpdateStudent(student.id, { resetProgress: true });
-      setStudents((prev) => prev.map((s) => (s.id === student.id ? updated : s)));
+      const updated = await adminUpdateStudent(studentId, { pin: trimmed });
+      setStudents((prev) => prev.map((s) => (s.id === studentId ? updated : s)));
+      setResettingPwStudentId(null);
+      setResetPwValue('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to reset progress');
+      setError(err instanceof Error ? err.message : 'Failed to update password');
     }
   };
 
-  const handleDeleteStudent = async (studentId: string) => {
+  const executeConfirmedDelete = async () => {
+    if (!deleteConfirm) return;
+    const target = deleteConfirm;
+    setDeleteConfirm(null);
     try {
-      await adminDeleteStudent(studentId);
-      setStudents((prev) => prev.filter((s) => s.id !== studentId));
+      if (target.mode === 'single') {
+        await adminDeleteStudent(target.student.id);
+        setStudents((prev) => prev.filter((s) => s.id !== target.student.id));
+        setSelectedStudentIds((prev) => {
+          if (!prev.has(target.student.id)) return prev;
+          const next = new Set(prev);
+          next.delete(target.student.id);
+          return next;
+        });
+      } else {
+        await adminBulkDeleteStudents(target.ids);
+        const deletedSet = new Set(target.ids);
+        setStudents((prev) => prev.filter((s) => !deletedSet.has(s.id)));
+        setSelectedStudentIds(new Set());
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete student');
+      setError(err instanceof Error ? err.message : 'Failed to delete student(s)');
+    }
+  };
+
+  const toggleRevealPassword = (studentId: string) => {
+    setRevealedPwIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(studentId)) next.delete(studentId);
+      else next.add(studentId);
+      return next;
+    });
+  };
+
+  const handleCopyCredentials = async (st: ClassroomStudentRecord) => {
+    const appUrl = typeof window !== 'undefined' ? window.location.origin : '';
+    const text = [
+      `Learn2Write Classroom Login`,
+      `Name: ${st.displayName}`,
+      `Username: ${st.username}`,
+      `Password/PIN: ${st.password ?? '(Reset to view)'}`,
+      appUrl ? `Link: ${appUrl}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopiedStudentId(st.id);
+      window.setTimeout(() => {
+        setCopiedStudentId((cur) => (cur === st.id ? null : cur));
+      }, 2000);
+    } catch {
+      setError('Could not copy to clipboard.');
+    }
+  };
+
+  const buildShareMailto = (st: ClassroomStudentRecord): string => {
+    const appUrl = typeof window !== 'undefined' ? window.location.origin : '';
+    const subject = encodeURIComponent('Your Learn2Write Classroom Login');
+    const body = encodeURIComponent(
+      `Hi ${st.displayName},\n\nHere are your Learn2Write Classroom login details:\n\n` +
+        `Username: ${st.username}\n` +
+        `Password/PIN: ${st.password ?? '(Ask your teacher to reset)'}\n` +
+        (appUrl ? `App Link: ${appUrl}\n` : '') +
+        `\nNo app download needed — just open the link in your browser!`
+    );
+    return `mailto:${encodeURIComponent(st.email || '')}?subject=${subject}&body=${body}`;
+  };
+
+  const downloadCsv = (filename: string, headers: string[], rows: Array<Array<string | number>>) => {
+    const escapeCell = (val: string | number) => {
+      const str = String(val ?? '');
+      if (/[",\n]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+    const csv = [headers, ...rows].map((row) => row.map(escapeCell).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportCredentialsCsv = () => {
+    const date = new Date().toISOString().slice(0, 10);
+    downloadCsv(
+      `learn2write-credentials-${date}.csv`,
+      ['Display Name', 'Username', 'Email', 'Password/PIN'],
+      students.map((st) => [
+        st.displayName,
+        st.username,
+        st.email || '',
+        st.password ?? '(Not stored - reset to set)',
+      ])
+    );
+  };
+
+  const handleExportProgressReportCsv = () => {
+    const date = new Date().toISOString().slice(0, 10);
+    downloadCsv(
+      `learn2write-student-report-${date}.csv`,
+      [
+        'Display Name',
+        'Username',
+        'Email',
+        'Practiced Characters',
+        'Total Attempts',
+        'Total Matches',
+        'Accuracy %',
+        'Last Active',
+        'Character Breakdown',
+      ],
+      students.map((st) => {
+        const prog = st.progress ?? createDefaultProgressData(0);
+        const entries = Object.entries(prog.characters);
+        const practicedCharsCount = entries.length;
+        const totalAttempts = entries.reduce((sum, [, e]) => sum + e.practicedCount, 0);
+        const totalMatches = entries.reduce((sum, [, e]) => sum + e.matchedCount, 0);
+        const accuracyPct =
+          totalAttempts > 0 ? Math.round((totalMatches / totalAttempts) * 100) : 0;
+        const breakdown = entries
+          .map(([ch, e]) => `${ch}:${e.matchedCount}/${e.practicedCount}`)
+          .join(' | ');
+        return [
+          st.displayName,
+          st.username,
+          st.email || '',
+          practicedCharsCount,
+          totalAttempts,
+          totalMatches,
+          `${accuracyPct}%`,
+          st.lastActiveAt ? new Date(st.lastActiveAt).toISOString() : 'Never',
+          breakdown,
+        ];
+      })
+    );
+  };
+
+  const toggleSelectStudent = (studentId: string) => {
+    setSelectedStudentIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(studentId)) next.delete(studentId);
+      else next.add(studentId);
+      return next;
+    });
+  };
+
+  const toggleSelectAllStudents = () => {
+    if (selectedStudentIds.size === students.length) {
+      setSelectedStudentIds(new Set());
+    } else {
+      setSelectedStudentIds(new Set(students.map((s) => s.id)));
+    }
+  };
+
+  const handleCheckForUpdates = async () => {
+    setCheckingUpdate(true);
+    setUpdateNotice(null);
+    setError(null);
+    try {
+      const status = await adminGetUpdateStatus();
+      setUpdateStatus(status);
+      onUpdateStatusChange?.(status);
+      if (!status.supported) {
+        setUpdateNotice('Update check is unavailable in this environment.');
+      } else if (!status.updateAvailable) {
+        setUpdateNotice('Your app is already up to date.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to check for updates');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleApplyUpdate = async () => {
+    setApplyingUpdate(true);
+    setUpdateNotice(null);
+    setError(null);
+    try {
+      await adminApplyUpdate();
+      setUpdateNotice(
+        'App updated successfully! Refresh the browser (and restart the server if needed).'
+      );
+      const refreshed = await adminGetUpdateStatus().catch(() => null);
+      if (refreshed) {
+        setUpdateStatus(refreshed);
+        onUpdateStatusChange?.(refreshed);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to apply update');
+    } finally {
+      setApplyingUpdate(false);
     }
   };
 
@@ -371,6 +620,60 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
           </button>
         </div>
       )}
+
+      <div className="admin-update-bar">
+        <div className="admin-update-info">
+          <strong>App Updates</strong>
+          {updateStatus?.supported ? (
+            <span className="admin-muted">
+              {updateStatus.updateAvailable
+                ? 'A new update is available — here is what is new:'
+                : 'Your app is up to date.'}
+            </span>
+          ) : (
+            <span className="admin-muted">Check if a newer version of the app is available.</span>
+          )}
+          {updateNotice && <div className="admin-update-notice">{updateNotice}</div>}
+          {updateStatus?.updateAvailable && updateStatus.highlights.length > 0 && (
+            <ul className="admin-update-commits">
+              {updateStatus.highlights.map((item, idx) => (
+                <li key={idx}>{item}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="admin-row-actions" style={{ flexWrap: 'wrap' }}>
+          {updateStatus?.devLogsUrl && (
+            <a
+              className="admin-btn-secondary"
+              style={{ textDecoration: 'none' }}
+              href={updateStatus.devLogsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <ExternalLink size={14} /> Logs for devs
+            </a>
+          )}
+          <button
+            type="button"
+            className="admin-btn-secondary"
+            disabled={checkingUpdate || applyingUpdate}
+            onClick={() => void handleCheckForUpdates()}
+          >
+            <RefreshCw size={14} /> {checkingUpdate ? 'Checking...' : 'Check Updates'}
+          </button>
+          {updateStatus?.updateAvailable && (
+            <button
+              type="button"
+              className="admin-btn-primary"
+              disabled={applyingUpdate}
+              onClick={() => void handleApplyUpdate()}
+            >
+              <Download size={14} /> {applyingUpdate ? 'Updating...' : 'Update Now'}
+            </button>
+          )}
+        </div>
+      </div>
 
       {loading ? (
         <p className="admin-muted">Loading classroom data...</p>
@@ -612,12 +915,28 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
                 onChange={(e) => setNewStudentUser(e.target.value)}
               />
               <input
-                type="text"
-                placeholder="PIN / Password (e.g. 1234)"
-                value={newStudentPin}
-                onChange={(e) => setNewStudentPin(e.target.value)}
-                required
+                type="email"
+                placeholder="Student Email (optional, for sharing login)"
+                value={newStudentEmail}
+                onChange={(e) => setNewStudentEmail(e.target.value)}
               />
+              <div className="admin-pw-row">
+                <input
+                  type="text"
+                  placeholder="PIN / Password (e.g. 1234)"
+                  value={newStudentPin}
+                  onChange={(e) => setNewStudentPin(e.target.value)}
+                  required
+                />
+                <button
+                  type="button"
+                  className="admin-btn-secondary"
+                  title="Generate random password"
+                  onClick={() => setNewStudentPin(generatePassword())}
+                >
+                  <RefreshCw size={14} /> Generate
+                </button>
+              </div>
               <button type="submit" className="admin-btn-primary">
                 <Plus size={15} /> Create Student
               </button>
@@ -625,41 +944,163 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
           </section>
 
           <section className="admin-card">
-            <h3>Enrolled Students ({students.length})</h3>
+            <div className="admin-students-header">
+              <h3>Enrolled Students ({students.length})</h3>
+              {students.length > 0 && (
+                <div className="admin-row-actions" style={{ flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="admin-btn-secondary"
+                    title="Download CSV list of all students and passwords"
+                    onClick={handleExportCredentialsCsv}
+                  >
+                    <Download size={14} /> Export Credentials
+                  </button>
+                  <label className="admin-checkbox-inline">
+                    <input
+                      type="checkbox"
+                      checked={
+                        students.length > 0 && selectedStudentIds.size === students.length
+                      }
+                      onChange={toggleSelectAllStudents}
+                    />
+                    Select All
+                  </label>
+                  {selectedStudentIds.size > 0 && (
+                    <button
+                      type="button"
+                      className="admin-btn-danger"
+                      onClick={() =>
+                        setDeleteConfirm({
+                          mode: 'bulk',
+                          ids: Array.from(selectedStudentIds),
+                        })
+                      }
+                    >
+                      <Trash2 size={14} /> Delete Selected ({selectedStudentIds.size})
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
             {students.length === 0 ? (
               <p className="admin-muted">No students added yet.</p>
             ) : (
               <ul className="admin-list">
                 {students.map((st) => {
                   const enabledLangs = languages.filter((l) => l.enabled);
+                  const isResettingPw = resettingPwStudentId === st.id;
+                  const isPwRevealed = revealedPwIds.has(st.id);
                   return (
                     <li key={st.id} className="admin-student-item">
                       <div className="admin-student-top">
-                        <div>
-                          <strong>{st.displayName}</strong>
-                          <span className="admin-muted" style={{ marginLeft: 8 }}>
-                            @{st.username}
-                          </span>
-                        </div>
                         <div className="admin-row-actions">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${st.displayName}`}
+                            checked={selectedStudentIds.has(st.id)}
+                            onChange={() => toggleSelectStudent(st.id)}
+                          />
+                          <div>
+                            <strong>{st.displayName}</strong>
+                            <span className="admin-muted" style={{ marginLeft: 8 }}>
+                              @{st.username}
+                            </span>
+                            {st.email && (
+                              <div className="admin-muted">{st.email}</div>
+                            )}
+                          </div>
+                        </div>
+                        <div className="admin-row-actions" style={{ flexWrap: 'wrap' }}>
                           <button
                             type="button"
                             className="admin-btn-secondary"
-                            title="Reset student progress"
-                            onClick={() => void handleResetStudentProgress(st)}
+                            title="Set or reset student password"
+                            onClick={() => {
+                              setResettingPwStudentId((cur) => (cur === st.id ? null : st.id));
+                              setResetPwValue('');
+                            }}
                           >
-                            <RotateCcw size={13} /> Reset
+                            <KeyRound size={13} /> Password
                           </button>
                           <button
                             type="button"
                             className="admin-btn-danger"
                             title="Delete student"
-                            onClick={() => void handleDeleteStudent(st.id)}
+                            onClick={() => setDeleteConfirm({ mode: 'single', student: st })}
                           >
                             <Trash2 size={14} />
                           </button>
                         </div>
                       </div>
+                      <div className="admin-cred-row">
+                        <span className="admin-muted">Password/PIN:</span>
+                        <code className="admin-pw-badge">
+                          {st.password
+                            ? isPwRevealed
+                              ? st.password
+                              : '••••••••'
+                            : 'Not stored (reset to view)'}
+                        </code>
+                        {st.password && (
+                          <>
+                            <button
+                              type="button"
+                              className="admin-icon-mini"
+                              title={isPwRevealed ? 'Hide password' : 'Show password'}
+                              onClick={() => toggleRevealPassword(st.id)}
+                            >
+                              {isPwRevealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                            </button>
+                            <button
+                              type="button"
+                              className="admin-icon-mini"
+                              title="Copy login credentials"
+                              onClick={() => void handleCopyCredentials(st)}
+                            >
+                              <Copy size={13} />
+                              {copiedStudentId === st.id && (
+                                <span style={{ marginLeft: 4, fontSize: '0.72rem' }}>Copied</span>
+                              )}
+                            </button>
+                            <a
+                              className="admin-icon-mini"
+                              href={buildShareMailto(st)}
+                              title={
+                                st.email
+                                  ? `Share credentials to ${st.email}`
+                                  : 'Share credentials via email'
+                              }
+                            >
+                              <Mail size={13} />
+                            </a>
+                          </>
+                        )}
+                      </div>
+                      {isResettingPw && (
+                        <div className="admin-pw-row" style={{ marginTop: 8 }}>
+                          <input
+                            type="text"
+                            placeholder="New PIN / Password"
+                            value={resetPwValue}
+                            onChange={(e) => setResetPwValue(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="admin-btn-secondary"
+                            onClick={() => setResetPwValue(generatePassword())}
+                          >
+                            <RefreshCw size={13} /> Generate
+                          </button>
+                          <button
+                            type="button"
+                            className="admin-btn-primary"
+                            onClick={() => void handleSaveStudentPassword(st.id)}
+                          >
+                            Save
+                          </button>
+                        </div>
+                      )}
                       <div className="admin-assign-row">
                         <span className="admin-muted">Assigned languages:</span>
                         {enabledLangs.map((lang) => {
@@ -687,7 +1128,18 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
         </div>
       ) : (
         <section className="admin-card">
-          <h3>Student Progress Overview</h3>
+          <div className="admin-students-header">
+            <h3>Student Progress Overview</h3>
+            {students.length > 0 && (
+              <button
+                type="button"
+                className="admin-btn-primary"
+                onClick={handleExportProgressReportCsv}
+              >
+                <Download size={14} /> Export Report (CSV)
+              </button>
+            )}
+          </div>
           {students.length === 0 ? (
             <p className="admin-muted">No students enrolled yet.</p>
           ) : (
@@ -771,6 +1223,40 @@ export function AdminDashboard({ onBack, onLanguagesChanged }: AdminDashboardPro
           onSave={handleSaveCharacter}
           onCancel={() => setEditingTarget(null)}
         />
+      )}
+
+      {deleteConfirm !== null && (
+        <div
+          className="admin-editor-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm student deletion"
+        >
+          <div className="admin-confirm-card">
+            <h3>Confirm Deletion</h3>
+            <p className="admin-muted" style={{ marginTop: 6, marginBottom: 16 }}>
+              {deleteConfirm.mode === 'single'
+                ? `Delete student "${deleteConfirm.student.displayName}" (@${deleteConfirm.student.username})? Their account and progress will be permanently removed.`
+                : `Delete ${deleteConfirm.ids.length} selected student${deleteConfirm.ids.length === 1 ? '' : 's'}? Their accounts and progress will be permanently removed.`}
+            </p>
+            <div className="admin-row-actions" style={{ justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="admin-btn-secondary"
+                onClick={() => setDeleteConfirm(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="admin-btn-danger"
+                onClick={() => void executeConfirmedDelete()}
+              >
+                <Trash2 size={14} /> Delete
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -12,7 +12,7 @@ export type GridStyle = 'crosshair' | 'quad' | 'none';
 
 export type InputMode = 'touch' | 'mouse';
 
-export type StrokeDifficulty = 'easy' | 'medium' | 'strict' | 'asian_parents';
+export type StrokeDifficulty = 'easy' | 'medium' | 'strict' | 'mastery';
 
 export interface StrokeNumberPos {
   x: number;
