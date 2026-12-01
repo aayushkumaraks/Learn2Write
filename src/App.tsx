@@ -10,8 +10,11 @@ import {
   Pause,
   PenTool,
   Play,
+  RefreshCw,
   RotateCcw,
+  Share2,
   Shield,
+  Upload,
   User,
 } from 'lucide-react';
 import { HindiChart } from './components/HindiChart';
@@ -19,6 +22,8 @@ import { HindiChart } from './components/HindiChart';
 const AdminDashboard = lazy(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
 );
+import { ImportStrokeModal } from './components/ImportStrokeModal';
+import { ShareStrokeModal } from './components/ShareStrokeModal';
 import { getUnlockedMaxIndex, KanaChart } from './components/KanaChart';
 import { LocalUsersBar } from './components/LocalUsersBar';
 import { ProfilePage } from './components/ProfilePage';
@@ -152,6 +157,11 @@ export function App() {
   const [classroomLanguages, setClassroomLanguages] = useState<ClassroomLanguage[]>([]);
   const [classroomProgress, setClassroomProgress] = useState<PersistedProgressData | null>(null);
   const [adminUpdateStatus, setAdminUpdateStatus] = useState<AppUpdateStatus | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [showShareStrokeModal, setShowShareStrokeModal] = useState(false);
+  const [showImportStrokeModal, setShowImportStrokeModal] = useState(false);
+  const [strokeShareNotice, setStrokeShareNotice] = useState<string | null>(null);
+  const [adminRefreshKey, setAdminRefreshKey] = useState(0);
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState<boolean>(false);
   const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
   const classroomUserRef = useRef<ClassroomUser | null>(null);
@@ -734,6 +744,27 @@ export function App() {
     [currentList, unlockedMaxIdx, updateCurrentUserProgress, resetCanvasForCharacter]
   );
 
+  const handleCheckForUpdates = useCallback(async () => {
+    setCheckingUpdate(true);
+    try {
+      const status = await adminGetUpdateStatus();
+      setAdminUpdateStatus(status);
+      if (status.updateAvailable) {
+        setUpdateBannerDismissed(false);
+      } else if (!status.supported) {
+        setStrokeShareNotice('Update check is unavailable in this environment.');
+      } else {
+        setStrokeShareNotice('Your app is already up to date.');
+      }
+    } catch (err) {
+      setStrokeShareNotice(
+        err instanceof Error ? err.message : 'Failed to check for updates.'
+      );
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, []);
+
   const handleLanguageChange = useCallback(
     (nextLang: WritingLanguage) => {
       if (!enabledLanguagesSet.has(nextLang) || nextLang === language) return;
@@ -1160,6 +1191,38 @@ export function App() {
             </span>
           </div>
           <div className="users-bar-actions">
+            {classroomUser.role === 'admin' && activeView === 'admin' && (
+              <>
+                <button
+                  type="button"
+                  className="users-action-btn"
+                  onClick={() => setShowShareStrokeModal(true)}
+                  title="Share created stroke data"
+                >
+                  <Share2 size={14} />
+                  <span>Share Stroke</span>
+                </button>
+                <button
+                  type="button"
+                  className="users-action-btn"
+                  onClick={() => setShowImportStrokeModal(true)}
+                  title="Import stroke data from JSON file"
+                >
+                  <Upload size={14} />
+                  <span>Import</span>
+                </button>
+                <button
+                  type="button"
+                  className="users-action-btn"
+                  disabled={checkingUpdate}
+                  onClick={() => void handleCheckForUpdates()}
+                  title="Check for app updates"
+                >
+                  <RefreshCw size={14} />
+                  <span>{checkingUpdate ? 'Checking...' : 'Check Updates'}</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               className="users-action-btn is-logout"
@@ -1180,6 +1243,19 @@ export function App() {
           onSwitchUser={handleLogin}
           onLogout={handleLogout}
         />
+      )}
+
+      {classroomUser?.role === 'admin' && strokeShareNotice && (
+        <div className="admin-hint-banner admin-share-success" role="status">
+          <span>{strokeShareNotice}</span>
+          <button
+            type="button"
+            className="admin-btn-secondary"
+            onClick={() => setStrokeShareNotice(null)}
+          >
+            Dismiss
+          </button>
+        </div>
       )}
 
       {classroomUser?.role === 'admin' &&
@@ -1219,6 +1295,7 @@ export function App() {
             }}
             initialUpdateStatus={adminUpdateStatus}
             onUpdateStatusChange={setAdminUpdateStatus}
+            refreshKey={adminRefreshKey}
           />
         </Suspense>
       ) : activeView === 'profile' ? (
@@ -1622,6 +1699,29 @@ export function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {classroomUser?.role === 'admin' && showShareStrokeModal && (
+        <ShareStrokeModal
+          defaultAuthorName={classroomUser.displayName}
+          onShared={(filename) =>
+            setStrokeShareNotice(`Exported stroke data to ${filename}.`)
+          }
+          onClose={() => setShowShareStrokeModal(false)}
+        />
+      )}
+
+      {classroomUser?.role === 'admin' && showImportStrokeModal && (
+        <ImportStrokeModal
+          onImported={({ languageName, count }) => {
+            setStrokeShareNotice(
+              `Imported ${count} character${count === 1 ? '' : 's'} into ${languageName}.`
+            );
+            setAdminRefreshKey((k) => k + 1);
+            void refreshClassroomLanguages();
+          }}
+          onClose={() => setShowImportStrokeModal(false)}
+        />
       )}
 
       <footer className="app-footer">

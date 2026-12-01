@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { getHindiList } from '../data/hindi';
 import type { HindiScript, KanaCharacter } from '../types/kana';
+import { ScriptTabs } from './ScriptTabs';
 
 interface HindiChartProps {
   script: HindiScript;
@@ -27,7 +28,7 @@ export function HindiChart({
   return (
     <aside className="kana-panel" aria-label="Hindi alphabet selector">
       <div className="kana-panel-header">
-        <div className="script-tabs" role="tablist" aria-label="Choose Hindi section">
+        <ScriptTabs ariaLabel="Choose Hindi section">
           <button
             type="button"
             role="tab"
@@ -58,7 +59,7 @@ export function HindiChart({
             Combine
             <span className="script-sample">श्र</span>
           </button>
-        </div>
+        </ScriptTabs>
 
         <div className="progress-meta" title="Characters practiced in this Hindi section">
           <span>

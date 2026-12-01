@@ -47,12 +47,14 @@ import {
   mergeCharactersWithOverrides,
 } from '../utils/languageCharacters';
 import { AdminStrokeEditor, type EditableStrokeCharacter } from './AdminStrokeEditor';
+import { ScriptTabs } from './ScriptTabs';
 
 interface AdminDashboardProps {
   onBack: () => void;
   onLanguagesChanged: () => void;
   initialUpdateStatus?: AppUpdateStatus | null;
   onUpdateStatusChange?: (status: AppUpdateStatus | null) => void;
+  refreshKey?: number;
 }
 
 type AdminTab = 'languages' | 'students' | 'progress';
@@ -62,6 +64,7 @@ export function AdminDashboard({
   onLanguagesChanged,
   initialUpdateStatus = null,
   onUpdateStatusChange,
+  refreshKey = 0,
 }: AdminDashboardProps) {
   const [tab, setTab] = useState<AdminTab>('languages');
   const [languages, setLanguages] = useState<ClassroomLanguage[]>([]);
@@ -71,13 +74,17 @@ export function AdminDashboard({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(initialUpdateStatus);
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [updateNotice, setUpdateNotice] = useState<string | null>(null);
 
   // Add Language form
   const [newLangName, setNewLangName] = useState('');
   const [newLangScripts, setNewLangScripts] = useState('Vowels, Consonants');
+
+  // Edit Language modal
+  const [editingLanguage, setEditingLanguage] = useState<ClassroomLanguage | null>(null);
+  const [editLangName, setEditLangName] = useState('');
+  const [editLangScripts, setEditLangScripts] = useState('');
 
   // Stroke editor modal
   const [selectedScriptFilter, setSelectedScriptFilter] = useState<string>('');
@@ -139,7 +146,7 @@ export function AdminDashboard({
 
   useEffect(() => {
     void loadAll();
-  }, [loadAll]);
+  }, [loadAll, refreshKey]);
 
   const selectedLanguage = languages.find((l) => l.id === selectedLangId) ?? null;
 
@@ -291,6 +298,54 @@ export function AdminDashboard({
       onLanguagesChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete language');
+    }
+  };
+
+  const openEditLanguage = (lang: ClassroomLanguage) => {
+    setEditingLanguage(lang);
+    setEditLangName(lang.name);
+    setEditLangScripts(lang.scripts.map((s) => s.label).join(', '));
+  };
+
+  const handleSaveLanguageEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingLanguage) return;
+    const name = editLangName.trim();
+    if (!name) {
+      setError('Language name cannot be empty.');
+      return;
+    }
+
+    const existingByLabel = new Map(
+      editingLanguage.scripts.map((s) => [s.label.toLowerCase(), s.id])
+    );
+    const parsedScripts = editLangScripts
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((label, idx) => ({
+        id:
+          existingByLabel.get(label.toLowerCase()) ||
+          label.toLowerCase().replace(/[^a-z0-9]+/g, '-') ||
+          `script-${idx + 1}`,
+        label,
+      }));
+
+    if (parsedScripts.length === 0) {
+      setError('At least one script is required.');
+      return;
+    }
+
+    try {
+      const updated = await adminUpdateLanguage(editingLanguage.id, {
+        name,
+        scripts: parsedScripts,
+      });
+      setLanguages((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+      setEditingLanguage(null);
+      onLanguagesChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update language');
     }
   };
 
@@ -539,25 +594,9 @@ export function AdminDashboard({
     }
   };
 
-  const handleCheckForUpdates = async () => {
-    setCheckingUpdate(true);
-    setUpdateNotice(null);
-    setError(null);
-    try {
-      const status = await adminGetUpdateStatus();
-      setUpdateStatus(status);
-      onUpdateStatusChange?.(status);
-      if (!status.supported) {
-        setUpdateNotice('Update check is unavailable in this environment.');
-      } else if (!status.updateAvailable) {
-        setUpdateNotice('Your app is already up to date.');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to check for updates');
-    } finally {
-      setCheckingUpdate(false);
-    }
-  };
+  useEffect(() => {
+    setUpdateStatus(initialUpdateStatus);
+  }, [initialUpdateStatus]);
 
   const handleApplyUpdate = async () => {
     setApplyingUpdate(true);
@@ -621,59 +660,49 @@ export function AdminDashboard({
         </div>
       )}
 
-      <div className="admin-update-bar">
-        <div className="admin-update-info">
-          <strong>App Updates</strong>
-          {updateStatus?.supported ? (
-            <span className="admin-muted">
-              {updateStatus.updateAvailable
-                ? 'A new update is available — here is what is new:'
-                : 'Your app is up to date.'}
-            </span>
-          ) : (
-            <span className="admin-muted">Check if a newer version of the app is available.</span>
-          )}
-          {updateNotice && <div className="admin-update-notice">{updateNotice}</div>}
-          {updateStatus?.updateAvailable && updateStatus.highlights.length > 0 && (
-            <ul className="admin-update-commits">
-              {updateStatus.highlights.map((item, idx) => (
-                <li key={idx}>{item}</li>
-              ))}
-            </ul>
-          )}
+      {(updateStatus?.updateAvailable || updateNotice) && (
+        <div className="admin-update-bar">
+          <div className="admin-update-info">
+            <strong>App Updates</strong>
+            {updateStatus?.updateAvailable && (
+              <span className="admin-muted">
+                A new update is available — here is what is new:
+              </span>
+            )}
+            {updateNotice && <div className="admin-update-notice">{updateNotice}</div>}
+            {updateStatus?.updateAvailable && updateStatus.highlights.length > 0 && (
+              <ul className="admin-update-commits">
+                {updateStatus.highlights.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div className="admin-row-actions" style={{ flexWrap: 'wrap' }}>
+            {updateStatus?.devLogsUrl && (
+              <a
+                className="admin-btn-secondary"
+                style={{ textDecoration: 'none' }}
+                href={updateStatus.devLogsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink size={14} /> Logs for devs
+              </a>
+            )}
+            {updateStatus?.updateAvailable && (
+              <button
+                type="button"
+                className="admin-btn-primary"
+                disabled={applyingUpdate}
+                onClick={() => void handleApplyUpdate()}
+              >
+                <Download size={14} /> {applyingUpdate ? 'Updating...' : 'Update Now'}
+              </button>
+            )}
+          </div>
         </div>
-        <div className="admin-row-actions" style={{ flexWrap: 'wrap' }}>
-          {updateStatus?.devLogsUrl && (
-            <a
-              className="admin-btn-secondary"
-              style={{ textDecoration: 'none' }}
-              href={updateStatus.devLogsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <ExternalLink size={14} /> Logs for devs
-            </a>
-          )}
-          <button
-            type="button"
-            className="admin-btn-secondary"
-            disabled={checkingUpdate || applyingUpdate}
-            onClick={() => void handleCheckForUpdates()}
-          >
-            <RefreshCw size={14} /> {checkingUpdate ? 'Checking...' : 'Check Updates'}
-          </button>
-          {updateStatus?.updateAvailable && (
-            <button
-              type="button"
-              className="admin-btn-primary"
-              disabled={applyingUpdate}
-              onClick={() => void handleApplyUpdate()}
-            >
-              <Download size={14} /> {applyingUpdate ? 'Updating...' : 'Update Now'}
-            </button>
-          )}
-        </div>
-      </div>
+      )}
 
       {loading ? (
         <p className="admin-muted">Loading classroom data...</p>
@@ -699,6 +728,15 @@ export function AdminDashboard({
                     </div>
                     <div className="admin-row-actions" onClick={(e) => e.stopPropagation()}>
                       {renderLanguageToggle(lang)}
+                      <button
+                        type="button"
+                        className="admin-btn-secondary"
+                        title="Edit language"
+                        aria-label={`Edit ${lang.name}`}
+                        onClick={() => openEditLanguage(lang)}
+                      >
+                        <Edit3 size={14} />
+                      </button>
                     </div>
                   </li>
                 ))}
@@ -747,6 +785,15 @@ export function AdminDashboard({
                       </div>
                       <div className="admin-row-actions" onClick={(e) => e.stopPropagation()}>
                         {renderLanguageToggle(lang)}
+                        <button
+                          type="button"
+                          className="admin-btn-secondary"
+                          title="Edit language"
+                          aria-label={`Edit ${lang.name}`}
+                          onClick={() => openEditLanguage(lang)}
+                        >
+                          <Edit3 size={14} />
+                        </button>
                         <button
                           type="button"
                           className="admin-btn-danger"
@@ -811,18 +858,24 @@ export function AdminDashboard({
                     </div>
 
                     {selectedLanguage.scripts.length > 1 && (
-                      <div className="script-tabs" style={{ marginBottom: 12 }}>
+                      <ScriptTabs
+                        ariaLabel={`${selectedLanguage.name} scripts`}
+                        style={{ marginBottom: 12 }}
+                        itemKey={selectedLanguage.scripts.map((s) => s.id).join(',')}
+                      >
                         {selectedLanguage.scripts.map((s) => (
                           <button
                             key={s.id}
                             type="button"
+                            role="tab"
+                            aria-selected={activeFilter === s.id}
                             className={`script-tab ${activeFilter === s.id ? 'is-active' : ''}`}
                             onClick={() => setSelectedScriptFilter(s.id)}
                           >
                             {s.label}
                           </button>
                         ))}
-                      </div>
+                      </ScriptTabs>
                     )}
 
                     {mergedItems.length === 0 ? (
@@ -1223,6 +1276,53 @@ export function AdminDashboard({
           onSave={handleSaveCharacter}
           onCancel={() => setEditingTarget(null)}
         />
+      )}
+
+      {editingLanguage !== null && (
+        <div
+          className="admin-editor-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Edit ${editingLanguage.name}`}
+        >
+          <div className="admin-editor-card admin-share-card">
+            <div className="admin-editor-header">
+              <h3>Edit Language</h3>
+            </div>
+            <form onSubmit={handleSaveLanguageEdit} className="admin-share-form">
+              <label className="admin-field">
+                <span>Language Name</span>
+                <input
+                  type="text"
+                  value={editLangName}
+                  onChange={(e) => setEditLangName(e.target.value)}
+                  required
+                />
+              </label>
+              <label className="admin-field">
+                <span>Scripts (comma-separated)</span>
+                <input
+                  type="text"
+                  value={editLangScripts}
+                  onChange={(e) => setEditLangScripts(e.target.value)}
+                  required
+                />
+              </label>
+              <div className="admin-editor-footer">
+                <button
+                  type="button"
+                  className="admin-btn-secondary"
+                  onClick={() => setEditingLanguage(null)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="admin-btn-primary">
+                  Save Language
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {deleteConfirm !== null && (

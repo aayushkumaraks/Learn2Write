@@ -800,7 +800,7 @@ export function createClassroomHandler(db, options = {}) {
 
         const body = await readJsonBody(req);
         const name =
-          body.name !== undefined && !existing.is_builtin
+          body.name !== undefined
             ? normalizeDisplayName(body.name) || existing.name
             : existing.name;
         const enabled =
@@ -814,7 +814,7 @@ export function createClassroomHandler(db, options = {}) {
           }
         }
         const scriptsJson =
-          Array.isArray(body.scripts) && body.scripts.length > 0 && !existing.is_builtin
+          Array.isArray(body.scripts) && body.scripts.length > 0
             ? JSON.stringify(
                 body.scripts.map((s, idx) => ({
                   id: slugify(s.id || s.label) || `script-${idx + 1}`,
