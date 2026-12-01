@@ -14,4 +14,4 @@ data/
 .env.*
 !.env.example
 .agents
-brag-output/
+brag-output*/
