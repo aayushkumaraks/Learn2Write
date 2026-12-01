@@ -2,6 +2,7 @@ import { Lock } from 'lucide-react';
 import { useMemo } from 'react';
 import { buildGojuonGrid, HIRAGANA_LIST, KANJI_LIST, KATAKANA_LIST, VOWEL_HEADERS } from '../data/kana';
 import type { KanaCharacter, KanaScript } from '../types/kana';
+import { ScriptTabs } from './ScriptTabs';
 
 export function getUnlockedMaxIndex(
   list: KanaCharacter[],
@@ -65,7 +66,7 @@ export function KanaChart({
   return (
     <aside className="kana-panel" aria-label="Japanese alphabet selector">
       <div className="kana-panel-header">
-        <div className="script-tabs" role="tablist" aria-label="Choose Japanese script">
+        <ScriptTabs ariaLabel="Choose Japanese script">
           <button
             type="button"
             role="tab"
@@ -96,7 +97,7 @@ export function KanaChart({
             Kanji
             <span className="script-sample">漢</span>
           </button>
-        </div>
+        </ScriptTabs>
 
         <div className="progress-meta" title="Characters completed in this script">
           <div className="progress-meta-row">

@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import type { ClassroomScriptDef } from '../types/classroom';
 import type { KanaCharacter } from '../types/kana';
+import { ScriptTabs } from './ScriptTabs';
 
 interface ScriptGridPanelProps {
   title: string;
@@ -42,7 +43,7 @@ export function ScriptGridPanel({
         </div>
 
         {scripts && scripts.length > 1 && onScriptChange && (
-          <div className="script-tabs" role="tablist" aria-label={`${title} scripts`}>
+          <ScriptTabs ariaLabel={`${title} scripts`} itemKey={scripts.map((s) => s.id).join(',')}>
             {scripts.map((s) => (
               <button
                 key={s.id}
@@ -55,7 +56,7 @@ export function ScriptGridPanel({
                 {s.label}
               </button>
             ))}
-          </div>
+          </ScriptTabs>
         )}
 
         <div className="progress-meta" title={`Characters practiced in ${title}`}>
