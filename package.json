@@ -3,6 +3,10 @@
   "private": true,
   "version": "1.0.0",
   "packageManager": "npm@11.21.3",
+  "engines": {
+    "node": ">=24.0.0",
+    "npm": ">=11.21.3"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
